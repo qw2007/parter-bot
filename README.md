@@ -36,6 +36,17 @@ docker compose -f docker-compose.bot.yml up -d
 前提：面板先起（`app` 在 `work-as-team_default` 上，`sandboxd` 也是）。
 启动顺序反了会看到 bot 一直重试 `/v1`。
 
+打镜像时**换 pip 源**，否则在这台机器上光 `jieba` 那个 19 MB 的包就要等好几分钟：
+
+```bash
+docker compose -f docker-compose.bot.yml build \
+  --build-arg PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple bot
+```
+
+首提交（`59c3dc3`）时的验收：既有镜像挂载本仓跑 19 个模块 import → `bad: 0`；
+从本仓真打出的镜像里 `panel modules present: []`（`app.worker` / `app.api_v1` /
+`app.bot_panel` / `app.kill` / `app.nav` 都不在），`templates: ['default','kaggle','conflict']`。
+
 扫码（整机重启后必掉登录态）：
 
 ```bash
