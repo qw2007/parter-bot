@@ -1,0 +1,54 @@
+# 只读 MCP server：把 app 的那几个 /api/* 做成 妲霏雨 能自己调的工具。
+#
+# 为什么挂在 patch 层而不是自建 profile：`headless` 是 DSH 自带的 shipped profile，
+# 它不能被 `--from-default-profile` 当目标（会报 "is shipped"），已经存在的 profile
+# 只能用 cordis.patch.yml 往里追行。`brain/entrypoint.sh` 每次启动都把这个文件
+# 复制到 `$DSH_HOME/profiles/headless/cordis.patch.yml`，所以改这里 + 重启容器就生效。
+#
+# 工具公开名是 `mcp__wat__<name>`；`mcp-wat.py` 里的名字故意不再带 wat_ 前缀。
+- insert:
+    - id: mcp-wat
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: wat
+        transport: stdio
+        command: python3
+        args: ['/brain/mcp-wat.py']
+        env:
+          # token 从容器环境拿，不进模型上下文、也不写在仓库里。
+          WAT_BOT_TOKEN: !!js process.env.BOT_TOKEN
+          WAT_BASE_URL: !!js process.env.WAT_BASE_URL || 'http://app:8010'
+
+# crop-zoom：把图里的一小块裁下来再整数倍放大，专治截图里 11px 的中文
+# （README 举的例子就是 `03重型盔` → `D3重型盔`）。纯本地、无网络、不调模型，
+# 装在镜像里（见 Dockerfile），这里只负责挂上。
+#
+# 为什么值得装：`read_image` 看整张图，字小到看不清时它只能猜；先放大再读，
+# 是把"猜"换成"看"。它输出 PNG，模型接着用 `read_image` 读那张放大图。
+- insert:
+    - id: crop-zoom
+      name: dsh-crop-zoom
+
+# memory-persona：把「记忆怎么读、怎么写、怎么判重复」从模型手里收进插件。
+# 现状是 server.mjs 每轮让模型自己 read 三个文件，facts.md 根本不在那份清单里；
+# 装上之后注入由 prompt section 拼好，写入只走 remember / supersede / recall 三个受约束的工具。
+#
+# 包不在镜像里：它在 `dsh-personality&memory` 工作区开发，部署时推到宿主
+# `profiles/node_modules/dsh-memory-persona`（brain-home 卷内），重建镜像不会带上。
+- insert:
+    - id: memory-persona
+      name: dsh-memory-persona
+
+# web-search-pro：证据包搜索。给模型两个工具 `web_index`（看有哪些检索动作）
+# 和 `web_call`（跑一个动作，比如 `search.run` 拿证据包、`read.fetch` 读页面）。
+# 它比内置 `web_search` 强的地方：一次搜索直接回「能回答问题的段落」，不是一串标题。
+#
+# deepseek 源按请求计费（0.2.3 起默认排第一），这里显式关掉；要高质量中文结果时
+# 把 `disabled` 里的 `deepseek` 去掉即可。浏览器渲染那半是可选的、headless 用不到。
+# 包装在镜像里（见 Dockerfile），这里只负责挂上。
+- insert:
+    - id: web-search-pro
+      name: dsh-web-search-pro
+      config:
+        sources:
+          disabled: [deepseek]

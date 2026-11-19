@@ -1,0 +1,74 @@
+# parter-bot
+
+面板（`work-as-team`）之外的另一半：妲霏雨的**聊天与操作入口**。
+QQ / Telegram 进来，经大脑（DSH）回答，必要时落到面板去建任务、查状态。
+
+> 这个仓库从主仓 `work-as-team` 抽出来（2026-11-20），**不带历史**（orphan 首提交）。
+
+## 它自己包含什么
+
+| 目录 | 是什么 |
+| --- | --- |
+| `app/bot/` | 全部 bot 代码：入站、聊天、媒体与语音、表情、任务入口、主动开口、`/bot` 页面、Telegram |
+| `app/{config,auth,bus,gsv,tts,file_text}.py` | 它需要的少数几个库模块（原先 `from ..` 借用面板的） |
+| `brain/` | 她的大脑 sidecar：`server.mjs`（`/ask`、`/image`、`/digest`、`/promises`）、`AGENTS.md`、`knowledge/`、`persona/` |
+| `packages/persona/` | 人格与记忆插件（好感、档案、承诺、换窗） |
+| `config/bot/` | 人维护的配置：动作词表、表情清单与图、QQ 表情表、音色参数 |
+| `web/bot.*` | `/bot` 页面 |
+| `docker-compose.bot.yml` | 六个服务：`bot` `napcat` `brain` `stt` `gsv` `redis-bot` |
+| `tests/test_smoke_bot.py` + `tests/smoke_common.py` | bot 那一半冒烟（**1005 checks**） |
+
+## 它不包含什么（边界）
+
+- **没有数据库**。白名单、群设置、任务、审批、事件全走面板的 `/v1`（`Authorization: Bearer <SERVICE_TOKEN>`）。
+- **没有 `docker.sock`**。二维码这类要碰 docker 的事，问面板的 `sandboxd`（`/napcat-qr`）。
+- **没有工人（worker）**。跑任务、跑阶段是面板的事；bot 只负责「进来说话」和「有事告诉他」。
+- **没有面板导航**。`/bot` 页面是独立的，左上角一个「← 面板」链接。
+
+## 怎么起
+
+```bash
+cp .env.bot.example .env      # 填值；BOT_TOKEN / NAPCAT_TOKEN / SERVICE_TOKEN 是三个必须的
+docker network create work-as-team_default   # 拆仓之后由面板那边建，名字不能改
+docker compose -f docker-compose.bot.yml up -d
+```
+
+前提：面板先起（`app` 在 `work-as-team_default` 上，`sandboxd` 也是）。
+启动顺序反了会看到 bot 一直重试 `/v1`。
+
+扫码（整机重启后必掉登录态）：
+
+```bash
+bash scripts/qr-url.sh --refresh --png     # 打印容器内二维码路径并拷出来
+```
+
+## 与面板的契约（改这里之前先看）
+
+| 用途 | 端点 |
+| --- | --- |
+| 白名单读写 | `GET/POST /v1/bot/whitelist` |
+| 群设置 | `GET/POST /v1/bot/groups` |
+| 运行开关 | `GET/POST /v1/bot/settings` |
+| 建任务（服务端算额度、幂等） | `POST /v1/tasks` |
+| 任务与审批 | `/v1/tasks`、`/v1/approvals`、`/v1/kill` |
+| 写事件 | `POST /v1/events`（只收 `bot.` / `group.` / `whitelist.` 前缀） |
+| 面板把任务推送打进来 | `POST /api/bot/task-push`（`X-Bot-Token`） |
+
+契约细节在面板仓的 `docs/v1-endpoints.json` 与 `docs/v1-tasks-contract.md`。
+**`/v1` 只增不改**；要改字段先改契约、两仓同时动。
+
+## 还没做完的（v0 的已知缺口）
+
+1. `/v1/templates` 还不存在。`app/bot/template_catalog.py` 用常量兜底（`default` / `kaggle` / `conflict`），
+   模板预算一律按 `BOT_TASK_DEFAULT_BUDGET`（默认 20）。端点上线后删兜底。
+2. `/v1/docs` 还不存在，所以 `brain` 仍挂载 `./docs:/docs:ro`——**仓库里没有 `docs/` 时这条会建空目录**，
+   拆完之后她的「项目文档」要靠 `/v1/docs` 取。
+3. `app/bus.py` 的进程内订阅只在 bot 进程内有效；跨进程推送走面板的 `task-push` 桥。
+   等面板把事件总线也拆过来，这块可以合并。
+4. CI 还没建（bot 那一半冒烟要连面板，得先有 compose 起的 app）。
+5. `Dockerfile.bot` 仍是 `COPY . .`，镜像里会带上 `tests/` 与 `packages/`（现在无害，瘦身另说）。
+
+## 脱敏
+
+本仓是**从主仓抽出来的副本**，里面的 QQ 号、群号、域名与历史 IP 已换成占位
+（`1000100010` 一类）。真实值只在面板仓的 `.env` 与宿主上，不要写回这个仓库。

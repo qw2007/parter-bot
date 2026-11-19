@@ -1,0 +1,81 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# 秘密：绝不入库
+.env
+.env.*
+# 但模板要入库——它是给人看的说明书，不是秘密。原先被上面那条连带挡住，
+# 于是新克隆的仓库里根本没有 .env.example，而 README 让人照着它配环境。
+!.env.example
+# bot 组那份模板同理（拆仓 §8 步 3：两份 env 各管一组）。
+!.env.bot.example
+*.key
+*.pem
+# provider 真实 Key。控制台第 ⑤ 页「Key 输入」写它，docker-compose 用 env_file
+# 注入 LiteLLM 容器。它是**机器写的**，但被挡住是因为里面是明文密钥。
+config/providers.env
+
+# 运行产物
+data/
+logs/
+runs/
+reports/
+worktrees/
+*.log
+# D4b：agent 的工作区。每个任务一个 task-<id>/，里面是沙箱读写的东西。
+# 目录本身要留在仓库里（compose 的绑定挂载需要一个已存在的目录），
+# 所以用 workspaces/* 而不是整个 workspaces/。
+workspaces/*
+!workspaces/.gitkeep
+
+# 暂存区（跨沙箱搬运文件用，不在仓库里留存）
+.staging/
+.stage/
+# incident-journal 技能的暂存目录：条目先写在这里，落盘时才搬进日记库
+.incident-journal-staging/
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+.shots/
+
+# 本机 VPS 访问用的私钥，不入库
+.ssh/
+
+# brain 的流水是机器写的，天天变；入库的是归纳后的 state/facts/people
+brain/memory/journal/*.md
+!brain/memory/journal/.gitkeep
+napcat-qr.png
+qr.png
+
+# 收进来的图（用户发的东西）不留在仓库里：它是聊天素材，不是代码
+brain/inbox/
+
+# 第三方插件源码包随仓库带一份（构建机拉不到 GitHub），但别把解开后的树也提交
+brain/vendor/*/
+!brain/vendor/crop-zoom-src.tar.gz
+
+# brain 的运行时记忆：每轮都在写，属于机器状态，不入库（用户 2026-10-31 定）
+brain/memory/*.md
+brain/memory/people/
+# 承诺账本：她欠了谁一句话，运行时数据；靠记忆快照恢复（scripts/pull-brain-memory.sh）
+brain/memory/promises.jsonl
+brain/memory/promises.jsonl.tmp
+# 延迟埋点（A1，2026-11-02）：一行一轮。为什么必须落盘——埋点只在容器日志里时，
+# 主机一重启、容器一重建，7 天样本全没了（真机上就是这么丢掉 G4 判据的）。
+# 但它仍然是运行记录不是配置：进快照、不入库。
+brain/memory/timing.jsonl
+brain/memory/timing.jsonl.1
+# brain/persona/appraisal.md 已入库（2026-10-31）：裁判规则是人格包的契约，不是她学到的东西。
+# 她学到的那部分在 memory/ 下（案例走 memory/appraisal.learned.md），不入库。
+# 别再把它加回忽略列表 —— 不入库就没有版本历史，也没有 git 回滚。
+# 记忆回传的本地快照（scripts/pull-brain-memory.sh 写的，不入库）
+_audit/

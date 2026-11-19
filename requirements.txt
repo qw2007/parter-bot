@@ -1,0 +1,35 @@
+# 运行期依赖。装完以后把真实版本冻结到 requirements.lock.txt —— D1 先不锁，
+# D5 门禁那一关会把「可重现」变成硬要求。
+fastapi
+uvicorn[standard]
+psycopg[binary,pool]
+pyyaml
+jinja2
+redis
+# D4b：起 agent 容器用官方 SDK 直接讲 /var/run/docker.sock。
+# 不用 docker CLI 二进制：那要往镜像里塞一个几十 MB 的东西，而我们需要的是三条调用。
+docker
+# D11：日程用 APScheduler 的 cron / interval 触发器算下一次触发时刻（规格 §3.7 指定）。
+# 锁 3.x：4.x 把触发器挪进了 apscheduler.triggers，升级要改 import 与构造参数。
+apscheduler>=3.10,<4
+# M0：登录页是普通 <form method="post">（不引前端框架），FastAPI 收表单要它。
+# 不装的表现很吓人：导入 app 时就抛 RuntimeError，容器一直重启（exit 137 是容器
+# 反复重启后 exec 被杀，不是内存不够）。
+python-multipart
+# M0：验 Cloudflare Access 的 RS256 签名要它。没装时不会报错——只是每次验签都失败、
+# 真登录被当未登录，app 里表现为「登录完又跳回登录页」，日志里是 ModuleNotFoundError。
+cryptography
+# E2：真提交走 kaggle CLI（SUBMIT_CMD）。不装的表现是：开关打开、门禁全过，
+# 提交命令起不来 → 每次提交都记 failed，看起来像「平台拒绝」。
+kaggle>=2.0,<3
+# M3.19：PDF 抽正文。docx/xlsx/pptx 不用库（它们就是 zip+XML，标准库够用），
+# 但 PDF 有自己的对象结构，解不了。纯 python、0.39 MB，走已有的 PIP_INDEX_URL。
+# 为什么不用 poppler 的 pdftotext：app 镜像没有 brain 那套 APT_MIRROR 开关，
+# 为 0.7 MB 的二进制再加一层 apt，慢链路上又要等十几分钟。烂 PDF 再换。
+pypdf
+# M3.20：语音转文字（SenseVoiceSmall 的 ONNX 推理）。它自带 numpy/onnxruntime/scipy，
+# 这些也正是重采样与解码要用到的，所以不另外列。模型文件不走 pip，是运行时从
+# ModelScope 下到 stt-models 卷里（见 app/stt.py）。
+funasr-onnx
+# M3.20：语音合成（微软 Edge 的在线 TTS，免费）。mp3 → silk 在 brain 里做。
+edge-tts
