@@ -47,6 +47,29 @@ docker compose -f docker-compose.bot.yml build \
 从本仓真打出的镜像里 `panel modules present: []`（`app.worker` / `app.api_v1` /
 `app.bot_panel` / `app.kill` / `app.nav` 都不在），`templates: ['default','kaggle','conflict']`。
 
+## 真机跑过一轮（2026-11-20）
+
+生产原本跑面板仓构建的 `work-as-team-bot-1`。这次换成**本仓构建的镜像**跑真实入站：
+
+```bash
+cd /root/work-as-team && docker compose stop bot          # 先停旧的（两个一起跑会各回一句）
+cd /root/parter-bot && docker compose -f docker-compose.bot.yml \
+  --env-file /root/work-as-team/.env up -d --no-deps bot  # --no-deps：redis-bot 复用面板那份
+```
+
+三处对得上才算通：
+
+| 位置 | 读数 |
+| --- | --- |
+| bot 容器日志 | `POST /api/bot/onebot 200`、`brain 答完 total=3413ms spawn=2ms boot=1707ms first=3335ms rounds=1 replies=8` |
+| NapCat | `18:21:55 妲霏雨 \| 发送 -> 私聊 (1000100011) 在了，自检收到。` |
+| 面板 `events` 表 | `23721 bot.message {"chat":"private:…","msg_kind":"private"}`、`23722 bot.reply {…,"pieces":1}` —— 这两条是经 `POST /v1/events` 写的，走的就是重写后的 `app/bus.py` |
+
+两个坑：
+
+- 入站闸认的是 `NAPCAT_REPORT_TOKEN`（没配才退回 `BOT_TOKEN`），拿 `BOT_TOKEN` 去探会 401。
+- `--env-file` 直接用面板那份 `.env`，别把密钥抄到第二个目录；查环境变量只看长度，别把值打到命令行。
+
 扫码（整机重启后必掉登录态）：
 
 ```bash
