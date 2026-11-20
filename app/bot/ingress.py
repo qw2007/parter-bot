@@ -464,3 +464,42 @@ def _mark_report() -> None:
         bus.publish("bot.report", box=None)
     except Exception:  # noqa: BLE001
         pass
+
+
+@router.post("/api/bot/say")
+async def api_bot_say(request: Request, body: dict = Body(...)):
+    """面板 → bot 的单向「替我发一句」口（拆仓第 5 步加，2026-11-20）。
+
+    为什么需要它：告警的 QQ 那条腿原来在 app 里直接 `import` bot 包再调
+    `bot_onebot.send`。bot 包一删，app 就再也发不出 QQ 了——可「面板挂了要
+    有人知道」正是最需要 QQ 的时刻。所以留这一道窄口：**只发消息，不收命令**。
+
+    两条硬边界：
+    - 收件人**不由调用方指定**，固定是白名单私聊里的第一个人。否则这口就成了
+      「谁拿到 token 就能给任意 QQ 发消息」。
+    - 鉴权只认 `X-Bot-Token`（与上报同一把 `NAPCAT_REPORT_TOKEN`）；不认登录态，
+      因为调用方是同一个 docker 网络里的 app，它没有浏览器 cookie。
+    """
+    token = auth.bot_header_token(request.headers)
+    if not auth.report_token_ok(token):
+        raise HTTPException(401, "bot token 不对")
+    text = str((body or {}).get("text") or "").strip()
+    if not text:
+        raise HTTPException(400, "text 不能为空")
+    target = (whitelist.qqs() or [""])[0]
+    if not target:
+        return {"ok": False, "sent": False, "detail": "白名单里没有私聊收件人"}
+    ev = {"kind": "private", "qq": target, "chat": f"private:{target}", "group": None}
+    try:
+        await asyncio.to_thread(
+            bot_onebot.send,
+            os.environ.get("NAPCAT_API_URL", ""),
+            os.environ.get("NAPCAT_TOKEN", ""),
+            ev,
+            text[:1500],
+        )
+    except Exception as exc:  # noqa: BLE001
+        # 发不出去要说清是哪一类：NapCat 没登录、token 不对、还是它拒收。
+        # 返回 502 而不是吞掉——调用方（app 的告警）会把它记成 failed。
+        raise HTTPException(502, f"发不出去：{type(exc).__name__}: {exc}") from exc
+    return {"ok": True, "sent": True, "chars": len(text)}

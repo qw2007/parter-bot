@@ -4330,4 +4330,67 @@ finally:
 
 
 
+# ---------------------------------------------------------------------------
+# 面板 → bot 的「替我发一句」口（拆仓第 5 步，2026-11-20）
+# ---------------------------------------------------------------------------
+# 为什么单独测：告警的 QQ 那条腿在删掉 app 里的 bot 包之后只剩这一个入口。
+# 断了不会有异常冒出来——只会「面板挂了，而没人知道」，所以要把三条边界钉死：
+# 收件人不由调用方决定、token 不对就 401、空文本 400。
+try:
+    import asyncio as _asy
+    from fastapi import HTTPException as _HTTPExc
+    from app.bot import ingress as _ing
+    from app.bot import bot_onebot as _bo1
+    from app.bot import whitelist as _wl1
+
+    _say_route = [r for r in _ing.router.routes if getattr(r, "path", "") == "/api/bot/say"]
+    check(len(_say_route) == 1, "/api/bot/say 要在 ingress 上挂出来（app 的告警走它）")
+
+    def _say(text, token="", owner=None):
+        """直接调端点函数：不起 ASGI，凭据只走 headers。"""
+
+        class _Req:
+            def __init__(self, tok):
+                self.headers = {"x-bot-token": tok} if tok else {}
+
+        got = {}
+        real_qqs = _wl1.qqs
+        real_send = _bo1.send
+        _wl1.qqs = lambda: ([owner] if owner else [])
+        _bo1.send = lambda napcat, tok, ev, body: got.update({"to": ev["qq"], "body": body})
+        try:
+            out = _asy.run(_ing.api_bot_say(_Req(token), {"text": text}))
+        finally:
+            _wl1.qqs = real_qqs
+            _bo1.send = real_send
+        return out, got
+
+    os.environ["NAPCAT_REPORT_TOKEN"] = "say-token"
+    out, got = _say("面板掉线了", token="say-token", owner="1000100011")
+    check(out.get("ok") is True and got.get("to") == "1000100011",
+          f"发出去，收件人是白名单里那个（不是调用方指定的）：{out} {got}")
+    check("面板掉线了" in (got.get("body") or ""), "正文原样发出去")
+
+    try:
+        _say("x", token="wrong")
+        check(False, "token 不对要 401")
+    except _HTTPExc as exc:
+        check(exc.status_code == 401, f"token 不对要 401：{exc.status_code}")
+
+    try:
+        _say("   ", token="say-token", owner="1000100011")
+        check(False, "空文本要 400")
+    except _HTTPExc as exc:
+        check(exc.status_code == 400, f"空文本要 400：{exc.status_code}")
+
+    out, got = _say("没人在", token="say-token", owner=None)
+    check(out.get("sent") is False and not got, f"白名单空就明说发不出去：{out}")
+    os.environ.pop("NAPCAT_REPORT_TOKEN", None)
+except Exception:  # noqa: BLE001
+    import traceback
+    traceback.print_exc()
+    check(False, "「替我发一句」那节自己炸了（上面有堆栈）")
+
+
+
 finish("（bot 那一半）")
