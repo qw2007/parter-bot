@@ -19,9 +19,20 @@ WORKDIR /srv
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -i "$PIP_INDEX_URL" -r requirements.txt
 
-# 与主镜像同一个上下文（排除清单在 .dockerignore）：测试与提示词都在仓库里，
-# 逐个列目录的写法注定漏。
-COPY . .
+# 为什么从 `COPY . .` 改成逐项列：`COPY . .` 会把 `docs/`、`README`、`Dockerfile*`
+# 和任何一次误留在工作树里的东西一起烤进层里（`docs/` 里正是 handoff 与那些 PII 记录）。
+# 早先不列目录的理由是「列目录的清单会漂」——这份清单的漂移由测试兜住：
+# 冒烟会读 `docker-compose.bot.yml`、`Dockerfile.bot`、`brain/AGENTS.md`、`web/bot.html`、
+# `config/bot/*`、`scripts/*`，少 COPY 任何一个都会当场 FileNotFoundError。
+COPY app ./app
+COPY brain ./brain
+COPY packages ./packages
+COPY config ./config
+COPY web ./web
+COPY scripts ./scripts
+COPY tests ./tests
+COPY docker-compose.bot.yml Dockerfile.bot ./
+COPY .env.bot.example ./
 
 USER app
 EXPOSE 8010

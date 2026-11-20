@@ -1,9 +1,11 @@
 # 构建上下文：只给「跑起来和自检需要的东西」，其余一律不进镜像层。
 #
-# 为什么改成「COPY . . + 这份白名单式排除」：镜像里曾只 COPY 了几个目录，
-# 于是 tests/ 里读 brain/server.mjs、scripts/prune-sessions.sh 的断言在镜像里
-# 永远找不到文件——测试看到的世界与仓库不是同一个。列目录的清单会继续漂，
-# 排除清单不会。
+# 历史：先是只 COPY 几个目录 → tests/ 读 brain/server.mjs 的断言在镜像里永远找不到
+# 文件（测试看到的世界与仓库不是同一个）；后来改成 `COPY . .` + 这份排除清单。
+# 2026-11-20 再收一次：`Dockerfile.bot` 改成逐项 COPY（清单短、可读），这份排除
+# 清单继续兜住「工作树里可能有、但不该进层」的东西。两边谁少了一项，冒烟会当场红
+# ——它要读 `docker-compose.bot.yml`、`Dockerfile.bot`、`brain/AGENTS.md`、`web/bot.html`、
+# `config/bot/*`、`scripts/*`。
 
 # 版本库与桌面元数据
 .git
@@ -11,10 +13,15 @@
 .gitignore
 .gitattributes
 
+# 文档不进镜像：拆仓后 docs/ 是历史与计划（handoff、耦合表、检查单），
+# 运行与自检都不读；它也不该跟着镜像被推到 registry。
+docs
+README.md
+
 # 密钥与本机状态（一旦进了层，删掉文件也还在历史里）
 .env
 .env.*
-!.env.example
+!.env.bot.example
 .stage
 .shots
 .ssh
@@ -23,6 +30,7 @@ _audit
 
 # 运行期数据
 workspaces
+models
 *.dump
 *.log
 napcat-qr.png

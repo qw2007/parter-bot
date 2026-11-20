@@ -1,0 +1,50 @@
+# bot 仓的 CI：只有一件事——把镜像真打出来，在里面跑那一半冒烟（897 条）。
+#
+# 为什么必须「在镜像里跑」而不是在 runner 上直接 `python tests/test_smoke_bot.py`：
+# 一半的断言读的是**镜像里的文件**（`docker-compose.bot.yml`、`Dockerfile.bot`、
+# `brain/AGENTS.md`、`web/bot.html`、`config/bot/*`、`scripts/*`）。在 runner 上跑
+# 只会测到工作树，测不到「下次部署会拿到什么」——那正是我们要的判据。
+#
+# 为什么要在 CI 里凭空造网络与卷：`docker-compose.bot.yml` 的默认网络与五个卷都是
+# `external: true`（它们属于面板那份部署）。CI 里没有它们，所以先按**同一个名字**造出来；
+# 只造名字、不造内容，冒烟也不读里面的既有数据（Redis 用空的 redis-bot）。
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 造出 compose 要求的网络与命名卷（同名）
+        run: |
+          set -euo pipefail
+          docker network create work-as-team_default || true
+          for v in brain-home napcat-qq napcat-config stt-models redis-bot-data; do
+            docker volume create "work-as-team_$v" || true
+          done
+          mkdir -p /root/backups
+
+      - name: 校验 compose（形状问题不该等到构建才暴露）
+        run: docker compose -f docker-compose.bot.yml config -q
+
+      - name: 构建 bot 镜像
+        run: docker compose -f docker-compose.bot.yml build bot
+
+      - name: 起 redis-bot（冒烟要真 Redis：去重、限速、口令闸都在里面）
+        run: docker compose -f docker-compose.bot.yml up -d redis-bot
+
+      - name: 冒烟（在镜像里跑，897 条）
+        run: |
+          docker compose -f docker-compose.bot.yml \
+            run --rm -T --no-deps bot python tests/test_smoke_bot.py
+
+      - name: 失败时留日志（容器一旦退出，现场就没了）
+        if: failure()
+        run: docker compose -f docker-compose.bot.yml logs --no-color | tail -120
