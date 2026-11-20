@@ -173,6 +173,9 @@ services:
   stt:
     build:
       context: .
+      # 默认 Dockerfile 是 app 的入口（uvicorn app.main），stt 只要同一套依赖、
+      # 换成自己那条命令——所以专用一份文件名，别再靠「默认 Dockerfile 恰好一样」。
+      dockerfile: Dockerfile.stt
       args:
         PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
     restart: unless-stopped

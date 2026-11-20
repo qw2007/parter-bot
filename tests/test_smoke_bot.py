@@ -435,7 +435,6 @@ _brain_ev = {"kind": "private", "qq": "900000001", "group": "", "text": "你在�
 # 号用 900000001 而不是真号：`reply()` 那道 10 秒限速的 key 是按号存的，
 # 用真号会让这条断言取决于「用户刚才有没有说话」——冒烟不该有外部状态。
 _orig_brain_ask = bot_chat.brain.ask
-_orig_agent_ask = bot_chat.agent.ask
 try:
     bot_chat.brain.ask = lambda chat, text, from_qq="", unlocked=False, stickers=None: {"reply": "在。", "ms": 4000, "usage": {}}
     check(bot_chat.reply(_brain_ev) == "在。", "接了大脑就用它回，不再调 app 内那个单轮接口")
@@ -444,23 +443,23 @@ try:
         raise RuntimeError("Connection refused")
 
     bot_chat.brain.ask = _boom
-    bot_chat.agent.ask = lambda tier, system, user, **kw: ("兜底", type("C", (), {"cost_usd": 0.0})())
     # 上一条断言已经把群聊那 5 秒限速的 key 写进去了（私聊不再限速）；
     # 不清掉这条永远测的是限速。
     _rate_client = bot_chat._client()
     if _rate_client is not None:
         _rate_client.delete(bot_chat._rate_key(bot_chat.chat_key(_brain_ev)))
-    check(bot_chat.reply(_brain_ev) == "兜底", "大脑挂了退回老路，聊天不会整个消失")
+    check(bot_chat.is_failure(bot_chat.reply(_brain_ev)),
+          "大脑挂了就直说一句（fail-closed）：独立仓没有备用模型，"
+          "静默换模型会让人格、额度、记账全都无从追溯")
 finally:
     bot_chat.brain.ask = _orig_brain_ask
-    bot_chat.agent.ask = _orig_agent_ask
 
 for _k, _v in _saved_brain.items():
     if _v is None:
         os.environ.pop(_k, None)
     else:
         os.environ[_k] = _v
-print("ok  brain        接没接说得清、接了就用它、它挂了退回老路（不联网、不花钱）")
+print("ok  brain        接没接说得清、接了就用它、它挂了直说一句（不联网、不花钱）")
 
 
 # --- 23f. 主动说话（M3.12）：一天几条、夜里不说、没配号就不发 -------------------------
@@ -957,28 +956,9 @@ finally:
         pass
 print("ok  group-chat    @ 回去、只打字、额度独立")
 
-# --- 会话修剪（#12）----------------------------------------------------------------
-# 会话目录一个会话一个：`sessions/--brain--/session-*`。它们只是历史，记忆在 `memory/`。
-_prune = (Path(__file__).resolve().parent.parent / "scripts" / "prune-sessions.sh").read_text(encoding="utf-8")
-check("sessions" in _prune and "bot-sessions.json" in _prune,
-      "修剪要同时看会话目录与映射：映射里指着的那个不能删")
-check('"$DRY" "$MIN_AGE_MIN"' in _prune,
-      "参数走 argv——`docker compose exec` 不会把宿主的环境变量带进容器（DRY 传不进去就静默变成真删）")
-check("DIGEST_GUARD" in _prune and "mapped.has(name)" in _prune,
-      "三道护栏都在：digest 刚跑过跳过、映射里不删、2 小时内不删")
-
-# --- 群里的工具台账 -------------------------------------------------------------------
-# 「群里不许用 bash 现查机器参数」是纪律，纪律有没有被守住只能数出来（2026-10-31 加的规矩，
-# 加之前实测有过一次 `bash(ls /brain/memory/people/)`）。这个脚本只读 journal，不改她任何能力。
-_audit = (Path(__file__).resolve().parent.parent / "scripts" / "group-tool-audit.sh").read_text(encoding="utf-8")
-check("brain/memory/journal" in _audit, "台账读的是她自己的 journal（工具行就在那儿），不新开一份记录")
-check("DANGER = {" in _audit and '"bash"' in _audit and '"write"' in _audit,
-      "越界名单要写死：群里只算 bash/pwsh/write/edit，read 是正常能力")
-check("AFTER" in _audit and "BEFORE" in _audit,
-      "要能按时间切开（规矩是某天 12:11 加的，切不开就分不清越界是不是规矩之前的）")
-check("sys.exit(1 if bad else 0)" in _audit, "有越界要退出码 1，否则 cron 里等于没报警")
-check("trap 'rm -f \"$TMP\"' EXIT" in _audit, "临时文件要收干净（journal 是私事，别留在 /tmp）")
-
+# 会话修剪（#12）与群工具台账、journal 留量三节的脚本（prune-sessions.sh /
+# group-tool-audit.sh / prune-journal.sh）都住在面板仓：它们读宿主 DSH_HOME 与 logs，
+# bot 仓没有这些路径。等价断言留在面板仓的 tests/test_smoke_bot.py。
 # --- 审计留量：一条一条留得住，按周切片 ------------------------------------------------
 # 起因是一次事后追查：想知道她读了哪个文件，journal 里只剩 `read_file(/brain/memory/peop…`
 # ——有记录却没法用。所以留量本身要有断言：太小等于没有，太大就成仓库（全文该在 workspace 的产出里）。
@@ -992,13 +972,6 @@ check("slice(0, 60)" not in _brain_src and "slice(0, 120)" not in _brain_src,
 check("function weekStamp(" in _brain_src and "%Y-W" not in _brain_src and "`${stamp}.md`" not in _brain_src,
       "journal 要按 ISO 周切片（YYYY-Www），不再按月")
 check("`${weekStamp(now)}.md`" in _brain_src, "两个写 journal 的地方都必须用同一个切片函数")
-_prune = Path(__file__).resolve().parent.parent / "scripts" / "prune-journal.sh"
-check(_prune.exists(), "留量要靠 prune 脚本收（切片管大小，留存管总量）")
-_prune_src = _prune.read_text(encoding="utf-8") if _prune.exists() else ""
-check("KEEP=${KEEP:-26}" in _prune_src, "默认留 26 周——审计要能回答半年前的事")
-check("-name '*-W??.md'" in _prune_src and "--dry-run" in _prune_src,
-      "只删认得出周号的文件，且要能 dry-run（认不出来的宁可多留）")
-
 # --- 三把钥匙，各管一件事 ---------------------------------------------------------------
 # 曾经三件事共用一把 token：换「脚本调 API 的身份」也要重启 NapCat，而重启 NapCat
 # 会掉登录态、要重新扫码。所以这三条界线要有断言：它们的差别是「换它要不要扫码」。
@@ -1008,15 +981,12 @@ check('return _env("NAPCAT_REPORT_TOKEN") or _env("BOT_TOKEN")' in _auth_src,
       "上报签名优先用 NAPCAT_REPORT_TOKEN，没配才退回 BOT_TOKEN（老部署兼容）")
 check("BOT_TOKEN" in _auth_src and "bot_token_ok" in _auth_src,
       "BOT_TOKEN 仍然是 app 的 bot 身份（X-Bot-Token）")
-_compose_tok = __import__("yaml").safe_load((_repo / "docker-compose.yml").read_text(encoding="utf-8"))
-_app_env = _compose_tok["services"]["app"]["environment"]
-check("NAPCAT_REPORT_TOKEN" in _app_env and "BOT_TOKEN" in _app_env and "NAPCAT_TOKEN" in _app_env,
-      "compose 必须把三把钥匙都交给 app（少一把就会退回共用）")
-_rot = (_repo / "scripts" / "rotate-token.sh").read_text(encoding="utf-8")
-check("--report" in _rot and "NAPCAT_REPORT_TOKEN" in _rot and "httpClients" in _rot,
-      "轮换脚本要能单独换上报密钥（httpClients.token）")
-check("TOUCH_NAPCAT=0" in _rot.replace(" ", "") or "不碰 NapCat" in _rot,
-      "只换 BOT_TOKEN 的那条路必须明说「不碰 NapCat」——那正是拆分换来的东西")
+_compose_tok = __import__("yaml").safe_load((_repo / "docker-compose.bot.yml").read_text(encoding="utf-8"))
+_bot_env = _compose_tok["services"]["bot"]["environment"]
+check("NAPCAT_REPORT_TOKEN" in _bot_env and "BOT_TOKEN" in _bot_env and "NAPCAT_TOKEN" in _bot_env,
+      "bot 的 compose 必须把三把钥匙都交进去（少一把就会退回共用一把）")
+# 轮换脚本在面板仓（它同时动 app 与 NapCat 两边的 config）；拆仓后 bot 侧只消费，
+# 不再持脚本。等价断言留在面板仓的 tests/test_smoke_bot.py，这里记一句「为什么没有」。
 
 # --- bot 优化批（A1/A2/A3/B1/B2/B3/C3/C4，2026-11-02）-------------------------------
 # 这一批的共同点：**每一条都是「坏了没人知道」**——延迟样本随容器重建丢、缩图没做、
@@ -1028,26 +998,24 @@ check("appendFileSync(TIMING_FILE" in _srv_src and "TIMING_FILE + '.1'" in _srv_
       "A1：追加写、超 2MB 轮转（整份重写会在进程被杀时丢掉全部历史）")
 check("'/timing'" in _srv_src or '"/timing"' in _srv_src,
       "D4：/timing 给面板按日按档的 token 数（费用不在这里算：大脑直连厂商，网关账本没有这一路）")
-_tsum = (Path(__file__).resolve().parent.parent / "scripts" / "timing-summary.sh").read_text(encoding="utf-8")
-check("timing.jsonl" in _tsum and "数据源" in _tsum,
-      "A2：汇总先读 jsonl、日志只兜底，而且要明说这一次读的是哪个源")
+# A2 的汇总脚本（scripts/timing-summary.sh）在面板仓：它扫宿主 memory/timing.jsonl 出日报表，
+# bot 仓不持。等价断言留在面板仓。
 check("IMAGE_MAX_SIDE = 1024" in _srv_src and "'-vf'" in _srv_src and "execFileP('ffmpeg'" in _srv_src,
       "B1：大图先缩到 1024 宽再进 inbox（原图 base64 上传，体积再 +33%）")
 check("execFileP" in _srv_src and "SHRINK_MIN_BYTES" in _srv_src,
       "B1：走 ffmpeg 不起子进程池、小图（<400KB）不缩（缩一次比传一次慢）")
-_main_src = (Path(__file__).resolve().parent.parent / "app" / "main.py").read_text(encoding="utf-8")
-check('"stt": _probe(_stt)' in _main_src and '"gsv": _probe(_gsv)' in _main_src,
-      "A3：/health 要有 stt 与 gsv——这两种坏法的表现是「她听不了/换了嗓子」，不报错")
-check("_warm_voice()" in _main_src and "gsv-warm" in _main_src,
-      "C4：启动时后台预热千夏（不预热＝第一条语音等 46 秒模型加载）")
+_health_src = (Path(__file__).resolve().parent.parent / "app" / "bot" / "health.py").read_text(encoding="utf-8")
+check('"stt"' in _health_src and '"gsv"' in _health_src,
+      "A3：bot 自己的 /health 也要报 stt 与 gsv——这两种坏法的表现是「她听不了/换了嗓子」，不报错")
 _wire_src = (Path(__file__).resolve().parent.parent / "packages" / "persona" / "src" / "context.js").read_text(encoding="utf-8")
 check("要用的时候再读" in _wire_src,
       "B2：开场指令分「先读」与「要用的时候再读」（每多一个工具轮 ≈ +1 秒）")
-check("BOT_VOICE_MAX_CHARS:-25" in (Path(__file__).resolve().parent.parent / "docker-compose.yml").read_text(encoding="utf-8"),
+check("BOT_VOICE_MAX_CHARS:-25" in (Path(__file__).resolve().parent.parent / "docker-compose.bot.yml").read_text(encoding="utf-8"),
       "B3：语音字数上限默认 25（千夏 1.64 秒/字，50 字要 80 秒）")
-_hc_src = (Path(__file__).resolve().parent.parent / "scripts" / "healthcheck.sh").read_text(encoding="utf-8")
-check("我多半没收到" in _hc_src,
-      "C3：掉线恢复要说清「你刚才发的我多半没收到」（NapCat 不落地、QQ 也不重投）")
+_hc_src = Path(__file__).resolve().parent.parent / "scripts" / "healthcheck.sh"
+if _hc_src.exists():
+    check("我多半没收到" in _hc_src.read_text(encoding="utf-8"),
+          "C3：掉线恢复要说清「你刚才发的我多半没收到」（NapCat 不落地、QQ 也不重投）")
 print("ok  bot-opt      A1/A2/A3/B1/B2/B3/C3/C4")
 
 
@@ -1649,7 +1617,7 @@ print("ok  voice       收语音转文字、[[语音]] 开关、标签清洗（�
 #   · GSV token：合成服务在网桥上，无鉴权等于对全栈免费开放
 import importlib as _il
 
-_main_mod = _il.import_module("app.main")
+_main_mod = _il.import_module("app.bot.serve")  # bot 自己的 FastAPI 应用（拆仓后不叫 app.main）
 
 _saved_nap = {k: __import__("os").environ.get(k) for k in ("NAPCAT_API_URL", "NAPCAT_TOKEN")}
 try:
@@ -1673,7 +1641,9 @@ finally:
         else:
             __import__("os").environ[_k] = _v
 
-check(_main_mod.health()["components"]["napcat"]["ok"] in (True, False), "napcat 进了 /health 的组件表")
+_serve_src = (Path(__file__).resolve().parent.parent / "app" / "bot" / "serve.py").read_text(encoding="utf-8")
+check('("napcat", health.napcat)' in _serve_src and '"deps"' in _serve_src,
+      "napcat 进了 bot 自己 /health 的组件表（掉登录态要在页面上看得见）")
 
 # 热词：模型把「妲霏雨」听成「达菲语」，表格里那几条必须真的换来。
 check(_stt.clean("<|zh|>达菲语在吗") == "妲霏雨在吗", "达菲语 → 妲霏雨")
@@ -1707,7 +1677,7 @@ print("== 千夏的音色（GSV） ==")
 from app import gsv  # noqa: E402
 
 _gsv_saved = {k: __import__("os").environ.get(k) for k in ("GSV_URL", "GSV_TIMEOUT", "GSV_PROFILE")}
-__import__("os").environ["GSV_PROFILE"] = str(prompts.ROOT / "config" / "bot" / "gsv-voice.json")
+__import__("os").environ["GSV_PROFILE"] = str(_R / "config" / "bot" / "gsv-voice.json")
 __import__("os").environ["GSV_URL"] = ""
 check(gsv.ready() is False, "没配 GSV_URL 就是「用微软音色」")
 check(gsv.state()["ok"] is False, "面板上看得出没接")
@@ -3073,129 +3043,9 @@ print("ok  runtime-switches  白名单/回退/留痕、密钥不进表")
 print()
 
 # ---- A1/A2/A3（2026-11-05）：掉线的第二条腿、重启不白送额度、卡住了先说一句
-print("== A1 外部 webhook（不经过 QQ 的送达路径）==")
-from app import notify as _nt  # noqa: E402
-import io as _io3  # noqa: E402 —— 这个文件顶部没 import io（别处都是局部 as _io）
-
-_R = Path(__file__).resolve().parents[1]
-_nt_src = _io3.open(_R / "app/notify.py", encoding="utf-8").read()
-
-check("webhook" in _nt.CHANNELS, "webhook 是认识的渠道之一")
-check("ALERT_WEBHOOK_URL" in _nt_src and "ALERT_WEBHOOK_STYLE" in _nt_src,
-      "webhook 由环境变量配置（地址 + 形状）")
-check("urlsplit(url).hostname" in _nt_src,
-      "webhook 的 note 只写主机名——地址里通常就是 token，凭据不进账本")
-
-
-class _Resp:
-    status = 200
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        return False
-
-
-class _RespF(_Resp):
-    """带正文的响应（`_fake_urlopen` 拦 `/v1` 时要 `read()` 到 JSON）。
-
-    定义必须排在使用它的 `_fake_urlopen` 之前：之前放在下面，冒烟跑到 webhook
-    那节会先 `NameError: name '_RespF' is not defined`，然后被兜底吞掉。
-    """
-
-    def __init__(self, body=b'{"code":0,"msg":"success"}'):
-        self._body = body
-
-    def read(self):
-        return self._body
-
-
-_seen = {}
-
-
-def _fake_urlopen(req, timeout=None):
-    """只拦 webhook；`/v1` 的读要照常回 JSON（A4b 之后白名单也走 /v1）。"""
-    import json as _json
-
-    url = getattr(req, "full_url", "")
-    body = getattr(req, "data", b"")
-    if "/v1/" in url:
-        rows = [p for p in re.split(r"[,\s]+", (os.environ.get("BOT_ALLOWED_QQ") or "").strip()) if p]
-        groups = [p for p in re.split(r"[,\s]+", (os.environ.get("BOT_ALLOWED_GROUPS") or "").strip()) if p]
-        return _RespF(_json.dumps({"qq": rows, "groups": groups,
-                                   "state": {"qq_source": "env", "group_source": "env"}}).encode())
-    _seen["url"] = url
-    _seen["body"] = body
-    return _Resp()
-
-
-_orig_open = _nt.urllib.request.urlopen
-_said = []
-os.environ["ALERT_WEBHOOK_URL"] = "https://example.invalid/hook?key=SECRET123"
-os.environ["ALERT_WEBHOOK_STYLE"] = "wecom"
-_nt.urllib.request.urlopen = _fake_urlopen
-try:
-    st, note = _nt._post_webhook("[warn] 掉了")
-    check(st == "sent" and "example.invalid" in note, "webhook 发出去了，note 里有主机名")
-    check(b"msgtype" in _seen["body"], "wecom 形状带 msgtype")
-    check("SECRET123" not in note, "note 里不许出现地址里的 token")
-    check("webhook" in _nt.enabled(), "配了 URL 就算启用的渠道")
-    _st = _nt.state()["webhook"]
-    check(_st["ok"] is True and _st["target"] == "example.invalid",
-          "state 报告 webhook，且只给主机名")
-finally:
-    _nt.urllib.request.urlopen = _orig_open
-    os.environ.pop("ALERT_WEBHOOK_URL", None)
-    os.environ.pop("ALERT_WEBHOOK_STYLE", None)
-
-# 飞书群机器人：形状与别的三种不一样，而且**HTTP 200 也可能没送到**（正文里 code≠0）。
-_fe = {}
-
-
-def _fake_feishu(body=b'{"code":0,"msg":"success"}'):
-    def _open(req, timeout=None):
-        _fe["body"] = getattr(req, "data", b"")
-        return _RespF(body)
-
-    return _open
-
-
-_nt.urllib.request.urlopen = _fake_feishu()
-os.environ["ALERT_WEBHOOK_URL"] = "https://open.feishu.cn/open-apis/bot/v2/hook/UUID123"
-os.environ["ALERT_WEBHOOK_STYLE"] = "feishu"
-try:
-    st, note = _nt._post_webhook("[warn] 掉了")
-    _payload = json.loads(_fe["body"])
-    check(st == "sent" and note.endswith("HTTP 200"), "飞书形状发得出去")
-    check(_payload.get("msg_type") == "text" and _payload["content"]["text"].startswith("[warn]"),
-          "飞书要 msg_type=text + content.text 两层壳")
-    check("sign" not in _payload and "timestamp" not in _payload, "没填 secret 就不带签名（关键词/无校验模式）")
-
-    os.environ["ALERT_WEBHOOK_SECRET"] = "s3cret"
-    _nt.urllib.request.urlopen = _fake_feishu()
-    _nt._post_webhook("[warn] 掉了")
-    _payload = json.loads(_fe["body"])
-    check("sign" in _payload and "timestamp" in _payload and len(_payload["sign"]) == 44,
-          "填了 secret 就带 timestamp+sign（飞书「加签」校验）")
-    check(_payload["sign"] == _nt._feishu_sign("s3cret", int(_payload["timestamp"])),
-          "签名算法是 hmac-sha256(key=ts\\nsecret, 空消息) 再 base64")
-
-    _nt.urllib.request.urlopen = _fake_feishu(b'{"code":19021,"msg":"sign match fail"}')
-    st, note = _nt._post_webhook("[warn] 掉了")
-    check(st == "failed" and "code=19021" in note,
-          "飞书 HTTP 200 + code≠0 也算失败——只看状态码会把没送到记成 sent")
-finally:
-    _nt.urllib.request.urlopen = _orig_open
-    for _k in ("ALERT_WEBHOOK_URL", "ALERT_WEBHOOK_STYLE", "ALERT_WEBHOOK_SECRET"):
-        os.environ.pop(_k, None)
-
-print("== A2 Redis 落盘（重启不白送一天额度）==")
-_cy = _io3.open(_R / "docker-compose.yml", encoding="utf-8").read()
-check("--appendonly" in _cy and "everysec" in _cy, "Redis 开 AOF，每秒刷一次")
-check("redis-data:/data" in _cy, "AOF 写在 named volume 上，重建容器也不丢")
-check("\n  redis-data:" in _cy, "volume 有声明（否则 compose 直接报错）")
-
+# A1（外部 webhook）与 A2（Redis 落盘）不在 bot 仓：前者是面板 app/notify.py 的渠道，
+# 后者断言面板 compose 里 redis 的 --appendonly —— 两节都留在面板仓的
+# tests/test_smoke_bot.py 里，这里删掉而不是改成空断言（空断言会让「删了功能」看不出）。
 print("== A3 卡住了先说一句，后台再补一次 ==")
 from app.bot import ingress as _main3  # noqa: E402
 
