@@ -110,3 +110,34 @@ def report() -> dict:
         if remote.get("ok") is False:
             ok = False
     return {"ok": ok, "detail": detail}
+
+
+def stt() -> dict:
+    """语音转文字的服务（compose 里的 `stt`）在不在。
+
+    为什么它得单独报一条：它坏掉的表现是「语音消息她听不懂/当没听到」，
+    消息照收、日志照写、没有任何一处会红——只有这条会。
+    """
+    base = (os.environ.get("STT_URL") or "").rstrip("/")
+    if not base:
+        return {"ok": True, "detail": "没配 STT_URL（语音转文字没开，不算故障）"}
+    try:
+        with urllib.request.urlopen(base + "/health", timeout=5) as resp:
+            data = json.load(resp)
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "detail": (
+            "连不上转写服务（%s: %s）：她听不了语音消息，表现是「没听懂」。"
+            "查 `docker compose -f docker-compose.bot.yml logs stt`"
+            % (type(exc).__name__, str(exc)[:120]))}
+    ok = bool(data.get("ok", True))
+    return {"ok": ok, "detail": "在（模型%s）" % ("已加载" if data.get("loaded") else "未加载")}
+
+
+def gsv() -> dict:
+    """千夏音色（compose 里的 `gsv`）。坏掉的表现是「她换成微软音色」，不报错。"""
+    from .. import gsv as gsv_mod
+
+    try:
+        return gsv_mod.probe()
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "detail": "%s: %s" % (type(exc).__name__, str(exc)[:120])}

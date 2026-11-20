@@ -29,3 +29,24 @@
    `web/*.html`、`scripts/prune-*`），本来就该在面板仓的冒烟里。
 3. **删**：测的是已经搬走的接口（例如 `bot_chat.agent` 兜底——拆仓后已删）。
 
+## 清完之后（2026-11-20 晚）
+
+`python tests/test_smoke_bot.py` 在 `wat-bot-bot-1` 里 **`PASS 897 checks（bot 那一半）`**。
+从 983 条变成 897 条，少的那些与为什么：
+
+| 处置 | 具体 |
+| --- | --- |
+| 搬到面板仓 | intake/讨论区整节；`appsettings`/`WHITELIST` 运行时开关整节；`app/bot_store.py` 与 `/v1/bot/*` 的实现断言；`app/api_v1.py`；`app/monitor.py` 的 tick 所有权；`app/main.py` 的导航补位与 `/v1` 身份闸；`app/prune_approvals.py` + `scripts/prune-approvals.sh`；`scripts/observe.sh`；`A1 外部 webhook`（14 条）、`A2 Redis 落盘`（3 条）；`prune-sessions/group-tool-audit/prune-journal` 三节；`app/sandboxd.py` 的重启口 |
+| 改走 `/v1` | 白名单整节（打桩 `wl.api_client.get/post`，反向漂移扫本仓 `app/**`）；`task_push` 的取数改 `task_push.task_source.one`；`client_id` 断言改看 `body["client_id"]` + `idempotent=bool(client_id)` |
+| 改读本仓 | compose 断言全改 `docker-compose.bot.yml`（并换成「别把面板的依赖抄回来」：无 `postgres`/`redis`、`redis-bot` 有健康检查与命名卷、网络与五个卷都 `external`）；`app/bot/health.py` 的 `stt`/`gsv` 两条腿 |
+| 删 | `bot_chat.agent` 兜底（改成 fail-closed 正面断言）、`app/nav.py` 的存在性断言、`app/bot_push.py` 桥的源码断言（桥已改成 HTTP）、`db/migrations/*` 读取 |
+
+两个只在真跑时才现形的坑，记在这里免得下次再踩：
+
+1. **额度与每日条数读的是线上 Redis 的实时值**：`brain_msgs_left()` 在这台机器上是负数
+   （她真聊过），于是「接了大脑就回」那条断言拿到的是额度话术。断言里先把
+   `budget_left`/`brain_msgs_left` 换成固定值，`finally` 还原。
+2. **`scp a b c dest` 会把三个文件都塞进 `dest` 这一层**：`app/bot/health.py` 落成
+   `parter-bot/health.py`，随后的 `docker cp .../tests/test_smoke_bot.py` 拷进去的还是旧文件，
+   于是「明明改了却还是那 6 条红」。多源拷贝要写全目标路径。
+

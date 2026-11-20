@@ -85,14 +85,15 @@ def create_app() -> FastAPI:
 
     @app.get("/health")
     def _health() -> dict:
-        """只报 bot 自己的三条腿：NapCat 通道、上报心跳、入站口状态。
+        """只报 bot 自己的腿：NapCat 通道、上报心跳、入站口、以及语音的两条（stt/gsv）。
 
         注意它**不报** memory/digest/sandboxd——那些是主系统与 brain 的，
         这个容器说不了实话的部分就不要挂在它的健康上。
         """
         probes: dict[str, dict] = {}
         for name, fn in (("napcat", health.napcat), ("bot", health.report),
-                         ("telegram", telegram.state)):
+                         ("telegram", telegram.state), ("stt", health.stt),
+                         ("gsv", health.gsv)):
             try:
                 probes[name] = fn()
             except Exception as exc:  # noqa: BLE001 —— 探针不许把 /health 弄成 500

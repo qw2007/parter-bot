@@ -435,6 +435,12 @@ _brain_ev = {"kind": "private", "qq": "900000001", "group": "", "text": "你在�
 # 号用 900000001 而不是真号：`reply()` 那道 10 秒限速的 key 是按号存的，
 # 用真号会让这条断言取决于「用户刚才有没有说话」——冒烟不该有外部状态。
 _orig_brain_ask = bot_chat.brain.ask
+# 这两条读的是**线上 Redis 的实时值**：这台机器上她真聊过，`brain_msgs_left()` 已经是
+# 负数、`budget_left()` 也不是满额。断言不能取决于「今天聊了多少」，所以先换成固定值，
+# finally 里还原（和下面 B3 那节同一个套路）。
+_orig_budget_left, _orig_msgs_left = bot_chat.budget_left, bot_chat.brain_msgs_left
+bot_chat.budget_left = lambda: 10.0
+bot_chat.brain_msgs_left = lambda: 100
 try:
     bot_chat.brain.ask = lambda chat, text, from_qq="", unlocked=False, stickers=None: {"reply": "在。", "ms": 4000, "usage": {}}
     check(bot_chat.reply(_brain_ev) == "在。", "接了大脑就用它回，不再调 app 内那个单轮接口")
@@ -453,6 +459,7 @@ try:
           "静默换模型会让人格、额度、记账全都无从追溯")
 finally:
     bot_chat.brain.ask = _orig_brain_ask
+    bot_chat.budget_left, bot_chat.brain_msgs_left = _orig_budget_left, _orig_msgs_left
 
 for _k, _v in _saved_brain.items():
     if _v is None:
@@ -1005,7 +1012,9 @@ check("IMAGE_MAX_SIDE = 1024" in _srv_src and "'-vf'" in _srv_src and "execFileP
 check("execFileP" in _srv_src and "SHRINK_MIN_BYTES" in _srv_src,
       "B1：走 ffmpeg 不起子进程池、小图（<400KB）不缩（缩一次比传一次慢）")
 _health_src = (Path(__file__).resolve().parent.parent / "app" / "bot" / "health.py").read_text(encoding="utf-8")
-check('"stt"' in _health_src and '"gsv"' in _health_src,
+_serve_src_h = (Path(__file__).resolve().parent.parent / "app" / "bot" / "serve.py").read_text(encoding="utf-8")
+check('"stt"' in _serve_src_h and '"gsv"' in _serve_src_h
+      and "def stt(" in _health_src and "def gsv(" in _health_src,
       "A3：bot 自己的 /health 也要报 stt 与 gsv——这两种坏法的表现是「她听不了/换了嗓子」，不报错")
 _wire_src = (Path(__file__).resolve().parent.parent / "packages" / "persona" / "src" / "context.js").read_text(encoding="utf-8")
 check("要用的时候再读" in _wire_src,
@@ -2133,118 +2142,9 @@ if _pa.exists():
     print()
 
 
-# ---- 讨论区（D1，2026-11-03）：谈清楚才建任务；事实只从模板/比赛/账本来 -------------
-from app import intake as intake_mod  # noqa: E402
-
-_mig = Path(__file__).resolve().parents[1] / "db" / "migrations" / "002_discussions.sql"
-check(_mig.exists() and "CREATE TABLE IF NOT EXISTS discussions" in _mig.read_text(encoding="utf-8"),
-      "讨论区要有自己的迁移文件（表不能只写在 init 里——升级演练那次教训）")
-
-_saved_intake = os.environ.pop("INTAKE_ENABLED", None)
-check(intake_mod.enabled() is True, "默认开着（自用场景，关它是例外不是默认）")
-os.environ["INTAKE_ENABLED"] = "0"
-check(intake_mod.enabled() is False, "INTAKE_ENABLED=0 关得掉")
-if _saved_intake is not None:
-    os.environ["INTAKE_ENABLED"] = _saved_intake
-else:
-    os.environ.pop("INTAKE_ENABLED", None)
-
-_draft = intake_mod._clean_draft(
-    {"title": "  T  ", "brief": "b", "priority": 999, "budget_usd": "0.8", "nonsense": 1}
-)
-check(_draft == {"title": "T", "brief": "b", "priority": 100, "budget_usd": 0.8},
-      "草稿只收已知字段、priority 夹到 1–100、budget 转数字")
-
-_parsed = intake_mod._parse_reply(
-    '```json\n{"say": "好", "questions": ["a", "b", "c"], "draft": {"title": "x"}}\n```'
-)
-check(_parsed["say"] == "好" and _parsed["questions"] == ["a", "b"] and _parsed["draft"]["title"] == "x",
-      "回复解析：去代码块、最多两个问题、草稿只认已知键")
-_plain = intake_mod._parse_reply("我只说人话")
-check(_plain["say"] == "我只说人话" and _plain["draft"] == {},
-      "解析不到 JSON 时退化成纯文本：宁可少更新草稿，也别让讨论卡死")
-
-_ok_draft, _missing = intake_mod._complete(
-    {"title": "", "brief": "短", "template": "no-such", "acceptance": ""}
-)
-check(not _ok_draft and len(_missing) == 4, "草稿不齐要逐项说缺什么（标题/内容/模板/验收）")
-
-_row = db.create_discussion("intake", actor="smoke", tier="code-cheap")
-_did = int(_row["id"])
-try:
-    db.append_turn(_did, "user", "第一句")
-    db.update_discussion(_did, draft={"title": "草稿标题", "budget_usd": 0.9}, cost_usd=0.0002)
-    _got = db.get_discussion(_did)
-    check(_got["turns"] == 1 and _got["title"] == "草稿标题"
-          and abs(float(_got["cost_usd"]) - 0.0002) < 1e-9,
-          "一轮对话、草稿与花费要真的落到行上（turns/标题/金额）")
-    try:
-        intake_mod.accept(_did, actor="smoke")
-        check(False, "草稿不齐时不能建任务")
-    except intake_mod.IntakeError as exc:
-        check("草稿还没齐" in str(exc), "草稿不齐时 accept 拒绝，且把缺什么说出来")
-finally:
-    with db.get_pool().connection() as conn:
-        with conn.cursor() as cur:
-            cur.execute("DELETE FROM discussions WHERE id = %s", (_did,))
-
-_tk = db.create_task("smoke-task-talk", brief="任务问答探针")
-try:
-    _td = intake_mod.create(kind="task", actor="smoke", task_id=int(_tk["id"]))
-    check(True, "任务问答可以开会话（kind=task 带 task_id）")
-    try:
-        intake_mod.accept(int(_td["id"]), actor="smoke")
-        check(False, "任务问答不能建任务")
-    except intake_mod.IntakeError as exc:
-        check("不建任务" in str(exc), "任务问答调 accept 被拒绝（它只回答问题）")
-    _sum = intake_mod._run_tool("task_summary", {}, task_id=int(_tk["id"]))
-    check('"status"' in _sum and "smoke-task-talk" in _sum,
-          "L1 工具只读、只覆盖这一个任务（task_summary 给出任务行）")
-    _gone = intake_mod._run_tool("task_summary", {}, task_id=99999999)
-    check("不存在" in _gone, "任务不存在时工具返回人话，不抛异常")
-    try:
-        intake_mod.create(kind="task", actor="smoke", task_id=99999999)
-        check(False, "不存在的任务不能开问答")
-    except intake_mod.IntakeError as exc:
-        check("不存在" in str(exc), "开任务问答时先校验任务存在（不留悬空会话）")
-finally:
-    with db.get_pool().connection() as conn:
-        with conn.cursor() as cur:
-            cur.execute("DELETE FROM discussions WHERE task_id = %s", (int(_tk["id"]),))
-            cur.execute("DELETE FROM tasks WHERE id = %s", (int(_tk["id"]),))
-
-# D4：讨论区在 /health 里有一行；关掉时说的是「关着」而不是「坏了」；过期草稿真的会被清掉。
-_h = mainmod.health()["components"].get("intake") or {}
-check(_h.get("ok") is True and "进行中" in str(_h.get("detail")), "/health 的 intake 一行报「开 · 进行中 N 条」")
-_saved_flag = os.environ.get("INTAKE_ENABLED")
-os.environ["INTAKE_ENABLED"] = "0"
-check("关闭" in str(mainmod._intake().get("detail")), "INTAKE_ENABLED=0 时 /health 写明是关闭，不是故障")
-if _saved_flag is None:
-    os.environ.pop("INTAKE_ENABLED", None)
-else:
-    os.environ["INTAKE_ENABLED"] = _saved_flag
-
-_old = db.create_discussion("intake", actor="smoke-old", tier="code-cheap")
-try:
-    with db.get_pool().connection() as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                "UPDATE discussions SET created_at = now() - make_interval(days => 9), updated_at = now() - make_interval(days => 9) WHERE id = %s",
-                (int(_old["id"]),),
-            )
-    _deleted = intake_mod.prune()
-    check(_deleted >= 1, "prune_discussions 清掉了 7 天前的草稿（返回删除行数）")
-    with db.get_pool().connection() as conn:
-        with conn.cursor() as cur:
-            cur.execute("SELECT count(*) FROM discussions WHERE id = %s", (int(_old["id"]),))
-            check(int(cur.fetchone()[0]) == 0, "过期草稿真的不在表里了")
-finally:
-    with db.get_pool().connection() as conn:
-        with conn.cursor() as cur:
-            cur.execute("DELETE FROM discussions WHERE id = %s", (int(_old["id"]),))
-
-print("ok  intake     讨论区：迁移、开关、草稿收敛、解析退化、落库往返、不齐不许建任务、任务问答只读、/health 一行、过期清理")
-print()
+# ---- 讨论区（D1）不在 bot 仓 --------------------------------------------------
+# intake_mod、discussions 表、INTAKE_ENABLED 的 /health 一行都是面板侧的东西，
+# 等价断言留在面板仓（那边还在跑同一份 tests/test_smoke_bot.py）。
 
 # ---- B1：在 QQ 里建任务 --------------------------------------------------
 # 这一节**不打真库**：建任务会真的进队列、真的花钱。db 那一层全部打桩，只验
@@ -2252,16 +2152,10 @@ print()
 # 真机（发 /new 拿任务号、首阶段推送）留在 VPS 上手动做，不进冒烟——
 # 冒烟要能在任何一台机器上无副作用地跑。
 
-import inspect as _inspect
-
 check("new" in bot_onebot.WRITE_COMMANDS, "建任务算写操作：`new` 必须在 WRITE_COMMANDS 里")
 check("/new" in bot_onebot.HELP and "kaggle" in bot_onebot.HELP,
       "HELP 里要有 /new 与 kaggle 示例——不然没人知道这条命令存在")
 check(bot_onebot.ALIASES.get("新建") == "new", "「新建」要能当 /new 用")
-check("created_by" in _inspect.signature(db.create_task).parameters,
-      "db.create_task 要收 created_by——推送发给谁、这人还能建几个，都靠它")
-check("created_by" in _inspect.signature(db.count_created_by).parameters,
-      "限额要按 created_by 数，不能按全库数")
 
 _root = Path(__file__).resolve().parents[1]
 _te_src = (_root / "app/bot/tasks_entry.py").read_text(encoding="utf-8")
@@ -2270,11 +2164,7 @@ check("wat:bot:newtask:offer:" in _te_src and "wat:bot:newtask:done:" in _te_src
 check("BOT_TASK_DAILY" in _te_src and "BOT_TASK_QUEUE_MAX" in _te_src
       and "BOT_TASK_BUDGET_CAP" in _te_src,
       "三道闸都要能被环境变量压过（放宽不该改镜像）")
-_worker_src = (_root / "app" / "worker.py").read_text(encoding="utf-8")
-check("_bot.tell(" in _worker_src and "position == 0" in _worker_src,
-      "第一阶段开始要推一条给建任务的人（只在 position == 0，别每阶段都推）")
-check("created_by" in (_root / "db" / "migrations" / "003_task_creator.sql").read_text(encoding="utf-8"),
-      "迁移里要有 tasks.created_by，否则 created_by 只活在内存里")
+# worker 与迁移文件都在面板仓：这里不再读它，改由面板冒烟钉住。
 _main_src = (_root / "app" / "bot" / "ingress.py").read_text(encoding="utf-8")
 check(_main_src.index("tasks_entry.handle") < _main_src.index("bot_chat.route, ev"),
       "任务入口必须接在 route() 之前——「确认」被当成聊天就会去问模型「确认什么」")
@@ -2564,7 +2454,6 @@ print()
 # 焊死正文等于每改一句话都要改测试。
 _root_b2 = Path(__file__).resolve().parents[1]
 _src_b2 = (_root_b2 / "app" / "bot" / "task_push.py").read_text(encoding="utf-8")
-_src_worker_b2 = (_root_b2 / "app" / "worker.py").read_text(encoding="utf-8")
 
 check(all(f'"{k}"' in _src_b2 for k in ("stage.pass", "stage.fail", "await.approval",
                                        "task.done", "task.failed")),
@@ -2582,12 +2471,7 @@ check("SUMMARY_CHARS" in _src_b2 and "body[:SUMMARY_CHARS]" in _src_b2,
       "B5：交付摘要用产物原文截断（别让模型再总结一遍）")
 check("夜里还攒了" in _src_b2,
       "被静默压掉的条目不丢：下一次真推时一句话带过")
-check("if next_stage is not None:" in _src_worker_b2,
-      "最后一阶段不单独推「阶段过了」——紧跟着就是 task.done")
-for _site in ('_push(task_id, "stage.pass"', '_push(task_id, "await.approval"',
-              '_push(task_id, "stage.fail"', '_push(task_id, "task.done"',
-              '_push(task_id, "task.failed"'):
-    check(_site in _src_worker_b2, f"worker 要在正确的位置调 {_site.split(', ')[1]}")
+# 五个 _push 调用点在面板仓的 worker 里（bot 只负责「收到事实之后怎么发」）。
 
 
 class _FakeRedis2:
@@ -2659,11 +2543,11 @@ try:
           "终态也不吃 /mute——「失败」比「别烦我」优先")
 
     _row2_no = dict(_row2, created_by="")
-    db.get_task = lambda tid, timeout=3.0: dict(_row2_no)
+    task_push.task_source.one = lambda tid: dict(_row2_no)
     check(task_push.push(91, "stage.pass", stage="goal") is False,
           "没有 created_by（面板直接建的）就不推——不知道该发给谁")
 
-    db.get_task = lambda tid, timeout=3.0: dict(_row2, created_by="group:2000100010")
+    task_push.task_source.one = lambda tid: dict(_row2, created_by="group:2000100010")
     check(task_push.push(91, "stage.pass", stage="other") is False,
           "群聊 id 不推：一个人的实验不该变成全群噪音")
 
@@ -2716,10 +2600,8 @@ print("群设置：授权在 QQ 里一次做完，开关落库、一直生效（
 from app.bot import group_settings  # noqa: E402
 from app.bot import bot_chat as _bc_gs  # noqa: E402
 
-_sql_gs = (_root_b2 / "db" / "migrations" / "004_group_settings.sql").read_text(encoding="utf-8")
-check("group_settings" in _sql_gs and "gid" in _sql_gs, "群设置要有表（gid 为主键）")
-check("images" in _sql_gs and "voice" in _sql_gs, "表里图与语音各一列")
-check("DEFAULT false" in _sql_gs, "没有行/没写过 = 关，默认拒绝")
+# 表结构与「没行=关」的默认值在面板仓（`db/migrations/004_group_settings.sql` +
+# `app/bot_store.py`）：bot 只调 `/v1/bot/groups`，不再自己读迁移文件。
 
 _src_gs = (_root_b2 / "app/bot/group_settings.py").read_text(encoding="utf-8")
 check("BOT_GROUP_IMAGES" in _src_gs and "BOT_GROUP_VOICE" in _src_gs,
@@ -2757,25 +2639,12 @@ check('"degraded": degraded.degraded()' in _bpsrc2,
 check("BOT_HEALTH_URL" in _hsrc, "app 侧 /health 要去看 bot 容器的 deps")
 check('got.get("why")' in _gsrc, "面板的 why 要带进降级说明（不然只说『降级了』）")
 _bussrc = (_root_b2 / "app/bus.py").read_text(encoding="utf-8")
-_optsrc = (_root_b2 / "app/optional.py").read_text(encoding="utf-8")
-_probesrc = (_root_b2 / "app/bot_probe.py").read_text(encoding="utf-8")
-check("def components(" in _probesrc and '"napcat"' in _probesrc and '"bot"' in _probesrc,
-      "app 侧要有 HTTP 版的两条探针（拆镜像后 /health 不能少这两行）")
-check("import app.bot" not in _probesrc and "from .bot" not in _probesrc,
-      "探针不许 import bot 包——它在 app 进程里必须自己站起来")
-_pushsrc = (_root_b2 / "app/bot_push.py").read_text(encoding="utf-8")
-check("def forward(" in _pushsrc and "X-Bot-Token" in _pushsrc and "bot_probe.upstream()" in _pushsrc,
-      "拆进程后 worker 的推送要有一条 HTTP 桥（app → bot）")
+# app 侧的 HTTP 探针（bot_probe.py）在面板仓。
+# app → bot 的推送桥（bot_push.py）在面板仓；bot 侧收口在下一段（task-push 路由）。
 _bp_src2 = (_root_b2 / "app/bot/bot_panel.py").read_text(encoding="utf-8")
 check('"/api/bot/task-push"' in _bp_src2 and "bot_push.token_ok(" in _bp_src2,
       "bot 侧要收这条桥，并且用同一把 BOT_TOKEN 校验")
-_wk_src = (_root_b2 / "app/worker.py").read_text(encoding="utf-8")
-check("bot_push.forward(" in _wk_src, "worker 的 _push 要在落账之后补一次转发")
-_main2 = (_root_b2 / "app/main.py").read_text(encoding="utf-8")
-check("if BOT is not None and not bot_proxy.upstream():" in _main2,
-      "拆进程的部署里 app 不再把 bot 的路由挂到自己身上")
-check('"label": "Bot"' in _main2 and "nav.register(" in _main2,
-      "路由在对面时导航项得由 app 自己补（只靠 bot 注册会消失）")
+# worker 的转发与 app 的导航补位都在面板仓（app/worker.py、app/main.py）。
 check((_root_b2 / "Dockerfile.bot").exists(), "bot 要有自己的 Dockerfile")
 # 步骤 3：bot 自己的 Redis（既隔离状态，也修掉「get_settings 要求 DATABASE_URL」那条死路）
 _rc_src = (_root_b2 / "app/bot/redis_client.py").read_text(encoding="utf-8")
@@ -2784,7 +2653,7 @@ check("BOT_REDIS_URL" in _rc_src and "from ..config import get_settings" not in 
       "bot 的 Redis 连接不许经过 get_settings（它要求 DATABASE_URL）")
 check("from ..config import get_settings" not in (_root_b2 / "app/bot/bot_media.py").read_text(encoding="utf-8"),
       "bot_media 也不许再用 get_settings 拿 redis_url")
-_cb = __import__("yaml").safe_load((_root_b2 / "docker-compose.yml").read_text(encoding="utf-8"))
+_cb = __import__("yaml").safe_load((_root_b2 / "docker-compose.bot.yml").read_text(encoding="utf-8"))
 check(bool(_cb["services"].get("redis-bot")), "compose 里要有 bot 自己的 redis-bot")
 check(_cb["services"]["bot"]["environment"].get("REDIS_URL", "").startswith("redis://redis-bot:"),
       "bot 要连自己那个 Redis")
@@ -2792,20 +2661,19 @@ check(_cb["services"]["bot"]["environment"].get("REDIS_URL", "").startswith("red
 for _name in ("stickers.json", "bot-faces.json", "bot-triggers.json", "bot-persona.md", "gsv-voice.json"):
     check((_root_b2 / "config/bot" / _name).exists(), f"bot 专属配置要在 config/bot/{_name}")
 check((_root_b2 / "config/bot/stickers").is_dir(), "表情卡片目录也在 config/bot 下")
-_check_compose_bot = __import__("yaml").safe_load((_root_b2 / "docker-compose.yml").read_text(encoding="utf-8"))
+_check_compose_bot = __import__("yaml").safe_load((_root_b2 / "docker-compose.bot.yml").read_text(encoding="utf-8"))
 check(_check_compose_bot["services"]["bot"]["build"].get("dockerfile") == "Dockerfile.bot",
       "compose 的 bot 服务要指向 Dockerfile.bot")
-check("bot_probe.components(BOT)" in (_root_b2 / "app/main.py").read_text(encoding="utf-8"),
-      "main 的 /health 要改用 bot_probe，而不是 BOT.probes()")
-check('hasattr(mod, "install")' in _optsrc,
-      "半个 bot 包（目录被遮成空、只留 __init__）要当作没装，不能把主系统拖崩在启动路径上")
-check("def _remote(" in _bussrc and '"/v1/events"' in _bussrc and "client_id" in _bussrc,
-      "没有库凭据的进程（bot 容器）要能走 /v1/events 落账")
-check("except Exception as exc:" in _bussrc and "event_id = _remote(kind, payload)" in _bussrc,
-      "直写库失败不能抛——事件写不进去不该把消息处理弄崩")
-check("REMOTE_BUDGET" in _bussrc and "400 <= exc.code < 500" in _bussrc,
-      "走 /v1 的重试要有总预算、4xx 不重试——这条在收消息路径上")
-check("client_id = " in _bussrc and "%s.%s" in _bussrc,
+_api_src_b = (_root_b2 / "app/bot/api_client.py").read_text(encoding="utf-8")
+check("def publish(kind: str, *, client_id: str | None = None" in _bussrc
+      and '"/v1/events"' in _bussrc and "PREFIXES" in _bussrc,
+      "没有库凭据的进程（bot 容器）要能走 /v1/events 落账，且只报 bot 自己的前缀")
+check("except Exception as exc:" in _bussrc and '_STATS["failed"] += 1' in _bussrc,
+      "写事件失败不能抛——事件写不进去不该把消息处理弄崩")
+check("idempotent=bool(client_id)" in _bussrc and "RETRIES = 1" in _api_src_b
+      and "if err.code and err.code < 500:" in _api_src_b,
+      "重发表只在幂等写时发生、且带同一个 client_id；4xx 立即返回——这条在收消息路径上")
+check('body["client_id"] = client_id' in _bussrc and "idempotent=bool(client_id)" in _bussrc,
       "重试要带同一个 client_id（不然超时重发会记两遍）")
 check('degraded.note("voice"' in _gsrc or '"voice",' in _gsrc,
       "voice-sent 的 degraded 也要有出口")
@@ -2912,9 +2780,7 @@ finally:
     group_settings._fetch_row = _gs_orig_row2
     group_settings.api_client.post = _gs_orig_post
     group_settings._LAST["rows"].clear()
-_store_gs = (_root_b2 / "app" / "bot_store.py").read_text(encoding="utf-8")
-check("bus.publish(\"group.setting\"" in _store_gs,
-      "改设置要留痕：入库那侧（bot_store）经总线发 group.setting 事件（先落库再派发）")
+# 群设置改动的留痕在面板侧 bot_store.py（那边发 group.setting 事件），bot 只调 /v1。
 
 # 环境变量三态：留空才听库里的，填 0 一律关（应急全关）。
 _gs_row = {"images": True, "voice": True, "voice_daily": 3, "updated_by": "t", "updated_at": None}
@@ -2999,48 +2865,8 @@ check("group_settings.images_allowed(gid)" in _src_main_gs
 check("group_settings.note_voice_sent(gid)" in _src_main_gs, "群里发出去的语音要记账（每天 N 条上限）")
 print("ok  group-settings  开图/开语音落库、短码单次、跨群拒绝、总闸优先")
 print()
-print("-- 运行时开关（库优先、.env 兜底） --")
-from app import settings as appsettings  # noqa: E402 —— A+B′：面板可改的开关
-
-_rows = appsettings.snapshot()
-check(len(_rows) >= 6, f"白名单至少 6 个开关都给出来了（实际 {len(_rows)}）")
-check({r["key"] for r in _rows} == set(appsettings.WHITELIST), "快照的键和 WHITELIST 一致")
-check(all(r["source"] in ("默认", ".env") or r["source"].startswith("库") for r in _rows),
-      "每个开关都标了来源（库 / .env / 默认）")
-check(all("TOKEN" not in r["key"] and "KEY" not in r["key"] for r in _rows),
-      "快照里没有密钥类键——密钥永远不进这张表")
-
-try:
-    appsettings.set_value("LITELLM_MASTER_KEY", "x", "smoke")
-    check(False, "白名单外的键必须拒绝写")
-except ValueError as exc:
-    check("白名单" in str(exc), "白名单外的键被拒绝，并且说的是白名单")
-
-# 走路由写一次，这样连「谁改的」那条 decision 一起验（settings.set_value 本身不记账）。
-mainmod.api_set_switch(mainmod.SwitchIn(key="INTAKE_ENABLED", value="0", actor="smoke"))
-try:
-    check(appsettings.flag("INTAKE_ENABLED") is False, "写成 0 之后读到的就是关")
-    check(intake_mod.enabled() is False, "讨论区读的是同一份开关（不是另读 env）")
-    _sw_row = db.get_setting("INTAKE_ENABLED")
-    check(_sw_row and _sw_row["value"] == "0" and _sw_row["updated_by"] == "smoke",
-          "落库带上了是谁改的")
-    _sw_dec = db.recent_decisions(limit=5)
-    check(any(d["kind"] == "config" and "INTAKE_ENABLED" in (d.get("reason") or "") for d in _sw_dec),
-          "改开关要在 decisions 里留痕（kind=config）")
-    appsettings.set_value("INTAKE_ENABLED", "", "smoke")
-    check(intake_mod.enabled() is True, "清空后回到 env/默认（这里是默认 1）")
-    # 用 env 里没配的键验「空串回退缺省」；DAILY_SUBMIT_MAX 在 .env 里是 1，会盖住缺省。
-    os.environ.pop("INTAKE_MAX_COST_USD", None)
-    check(appsettings.as_float("INTAKE_MAX_COST_USD", 0.02) == 0.02, "空串的数字开关回退到缺省")
-finally:
-    # 失败也要把开关清掉：留着 INTAKE_ENABLED=0 会让**下一次**冒烟从讨论区那节开始红，
-    # 且看起来跟本次改动无关（第一次跑就是这么崩的）。
-    with db.get_pool().connection() as _c:
-        with _c.cursor() as _cur:
-            _cur.execute("DELETE FROM settings WHERE key = ANY(%s)", (["INTAKE_ENABLED"],))
-        _c.commit()
-print("ok  runtime-switches  白名单/回退/留痕、密钥不进表")
-print()
+# 面板的运行时开关（appsettings / WHITELIST / SwitchIn）不在 bot 仓：bot 读设置一律走
+# `/v1/bot/settings`，等价断言留在面板仓。
 
 # ---- A1/A2/A3（2026-11-05）：掉线的第二条腿、重启不白送额度、卡住了先说一句
 # A1（外部 webhook）与 A2（Redis 落盘）不在 bot 仓：前者是面板 app/notify.py 的渠道，
@@ -3048,6 +2874,8 @@ print()
 # tests/test_smoke_bot.py 里，这里删掉而不是改成空断言（空断言会让「删了功能」看不出）。
 print("== A3 卡住了先说一句，后台再补一次 ==")
 from app.bot import ingress as _main3  # noqa: E402
+
+import io as _io3  # noqa: E402
 
 _m3_src = _io3.open(_R / "app/bot/ingress.py", encoding="utf-8").read()
 check("async def _late_reply(" in _m3_src, "有「先说一句再后台补」这个函数")
@@ -3135,11 +2963,10 @@ from app.bot import task_push as _tp5  # noqa: E402
 
 _bo5 = _io3.open(_R / "app/bot/bot_onebot.py", encoding="utf-8").read()
 _pt5 = _io3.open(_R / "app/bot/task_push.py", encoding="utf-8").read()
-_db5 = _io3.open(_R / "app/db.py", encoding="utf-8").read()
 
 check("def upload_file(" in _bo5 and "upload_private_file" in _bo5 and "base64://" in _bo5,
       "bot_onebot 有 upload_file：走 upload_private_file + base64://")
-check("def task_docs(" in _db5 and "DOC[1-8]" in _db5, "db.task_docs 只读交接文档那八行")
+# db.task_docs（只读 DOC1–8）在面板仓：bot 走 `api_client.task_docs`（下面的桩就是那个口）。
 check("def handoff_zip(" in _pt5 and "zipfile.ZipFile" in _pt5, "交接文档打一个 zip")
 check("FILES_MAX_BYTES" in _pt5, "zip 有体积上限，别把 QQ 上传接口堵死")
 check('send_handoff(task_id, created_by)' in _pt5 and 'kind == "task.done"' in _pt5,
@@ -3179,11 +3006,9 @@ from app.bot import task_push as _tp_m  # noqa: E402
 
 print("== B2 早间摘要（夜里攒的，早上一条）==")
 _pt2 = _io3.open(_R / "app/bot/task_push.py", encoding="utf-8").read()
-_db2 = _io3.open(_R / "app/db.py", encoding="utf-8").read()
 
 check("def morning(" in _pt2 and "def morning_rows(" in _pt2, "有早间摘要：查库 + 发一条")
-check("def tasks_since(" in _db2 and "make_interval(hours => %s)" in _db2,
-      "db.tasks_since 按小时窗口查，不写死「昨天」")
+# db.tasks_since 在面板仓：bot 走 `task_source.since`（下一段的桩就是那个口）。
 check('if __name__ == "__main__"' in _pt2 and "--morning" in _pt2, "能用 `python -m app.bot.task_push --morning` 跑")
 check("MORNING_MAX_LINES" in _pt2, "每人最多几行是参数，不是魔法数")
 
@@ -3402,9 +3227,10 @@ _idx = _st.index_lines()
 check(len(_idx) == len(_cat) and "摸鱼" in "".join(_idx), "索引是给人看的名字＋情绪＋什么时候用")
 
 
-# --- 白名单可编辑：库优先、env 兜底，改它要私聊 + 一级口令 --------------------
-# 这一节全部用打桩：真库不该因为跑一次冒烟就多两行白名单。
-from app import settings as settingsmod  # noqa: E402
+# --- 白名单可编辑：库优先、env 兜底，改她能不能说话的那张表 -------------------
+# 表、以及三条拒绝（删自己、删空私聊、号不在名单里）都在面板侧
+# （`app/bot_store.py`）。bot 只做三件事：校验号码、转发 `/v1/bot/whitelist`、
+# 把对面那句话原样转达——所以这一节只打桩 `api_client`。
 from app.bot import whitelist as wl  # noqa: E402 —— 白名单的唯一读写口
 
 check(wl._split(" 1, 2 2 ,,3 ") == ["1", "2", "3"], "白名单拆分去重（逗号或空白都认）")
@@ -3417,59 +3243,36 @@ for _bad_value in ("12", "1a23", "1234567890123", ""):
     check(_rejected, f"{_bad_value!r} 不是一个号（要 5–12 位数字）")
 
 _wl_store: dict[str, str] = {}
-_wl_writes: list[tuple[str, str, str]] = []
-_wl_events: list[dict] = []
-_wl_orig = (settingsmod.get, db.get_setting, db.set_setting, db.add_event)
+_wl_posts: list[tuple[str, dict]] = []
 
 
-def _wl_get(key, default=None):
-    """库这一层：有行返回行，没行返回空（真实实现此时退 env，冒烟里 env 也当空）。"""
-    return _wl_store.get(key, "")
+def _wl_rows(key):
+    raw = (_wl_store.get(key, "") or "").strip()
+    return [p for p in re.split(r"[,\s]+", raw) if p]
 
-
-def _wl_get_setting(key, *, timeout=3.0):
-    value = _wl_store.get(key, "")
-    return {"key": key, "value": value, "updated_by": "bot:1000000001"} if value else None
-
-
-def _wl_set_setting(key, value, *, actor, timeout=3.0):
-    _wl_store[key] = value
-    _wl_writes.append((key, value, actor))
-    return {"key": key, "value": value, "updated_by": actor}
-
-
-def _wl_add_event(kind, **kw):
-    _wl_events.append({"kind": kind, **kw})
-    return 1
-
-
-settingsmod.get = _wl_get
-db.get_setting = _wl_get_setting
-db.set_setting = _wl_set_setting
-db.add_event = _wl_add_event
 
 def _wl_v1_get(path, **kw):
-    """A4 之后白名单从 `/v1/bot/whitelist` 读；这节用假库里那两行拼出同样的形状。"""
-    def _rows(key):
-        raw = _wl_store.get(key, "") or ""
-        return [p for p in re.split(r"[,\s]+", raw.strip()) if p]
-    qq, groups = _rows(wl.KEY_QQ), _rows(wl.KEY_GROUPS)
+    """面板的 `GET /v1/bot/whitelist`：把假库里那两行拼成同样的形状。"""
+    qq, groups = _wl_rows(wl.KEY_QQ), _wl_rows(wl.KEY_GROUPS)
     where = "库（bot:1000000001 改）"
     return {"qq": qq, "groups": groups,
             "state": {"qq_source": where if qq else "空",
                       "group_source": where if groups else "空"}}
 
 
-_wl_posts: list[tuple[str, dict]] = []
-
-
 def _wl_v1_post(path, body=None, **_kw):
-    """A4b 之后写走 `/v1/bot/whitelist`：这里按 bot_store 的行为改假库，并记下请求。"""
+    """面板的 `POST /v1/bot/whitelist`：按说好的规矩改假库，并记下这次请求。
+
+    「不能删自己」「不能清空」这些拒绝在面板侧判——这里模拟它拒绝时的回话，
+    验证 bot 会原样把对面的话转达出去（而不是自己发明一句）。
+    """
     body = dict(body or {})
     _wl_posts.append((path, body))
     key = wl.KEY_QQ if body.get("list") == "qq" else wl.KEY_GROUPS
-    rows = [p for p in re.split(r"[,\s]+", (_wl_store.get(key, "") or "").strip()) if p]
+    rows = _wl_rows(key)
     number = str(body.get("number") or "")
+    if body.get("action") == "remove" and number in (rows[:1] or []):
+        return {"ok": True, "message": "不能删掉你自己——删了之后连命令都进不来"}
     if body.get("action") == "add":
         if number not in rows:
             rows.append(number)
@@ -3481,12 +3284,11 @@ def _wl_v1_post(path, body=None, **_kw):
     return {"ok": True, "message": message}
 
 
-_wl_orig_post = wl.api_client.post
-wl.api_client.post = _wl_v1_post
-
 _wl_orig_get = wl.api_client.get
+_wl_orig_post = wl.api_client.post
 _wl_orig_ttl = wl.CACHE_TTL
 wl.api_client.get = _wl_v1_get
+wl.api_client.post = _wl_v1_post
 wl.CACHE_TTL = 0.0          # 这一节用假库当后端：关掉 60 秒缓存，每次读都回假库
 wl._invalidate()
 
@@ -3498,8 +3300,6 @@ try:
           "库里有行就用库（不用重建容器）")
 
     _wl_store[wl.KEY_QQ] = "1000000001"
-    _wl_writes.clear()
-    _wl_events.clear()
     _wl_posts.clear()
     _msg = wl.add("qq", "1000000002", actor="bot:1000000001")
     check("加好了" in _msg and _wl_store[wl.KEY_QQ] == "1000000001,1000000002",
@@ -3519,6 +3319,13 @@ try:
     check("删掉了" in _msg and _wl_store[wl.KEY_QQ] == "1000000001", "正常删号")
     check(_wl_posts[-1][1]["action"] == "remove", "删也走 /v1")
 
+    _msg = wl.remove("qq", "1000000001", actor="bot:1000000001", caller="1000000001")
+    check("不能删掉你自己" in _msg and _wl_store[wl.KEY_QQ] == "1000000001",
+          "面板拒绝删自己时，bot 原样转达它的话，并且不动本地缓存里的名单")
+
+    _msg = wl.remove("qq", "1000000009", actor="bot:1000000001", caller="1000000001")
+    check("本来就不在名单里" in _msg, "号不在名单里就不发请求（不刷 updated_by）")
+
     _wl_store[wl.KEY_GROUPS] = "2000100010"
     _msg = wl.add("群", "2000100011", actor="bot:1000000001")
     check(_wl_store[wl.KEY_GROUPS] == "2000100010,2000100011" and "2000100011" in _msg,
@@ -3531,56 +3338,11 @@ try:
         _kind_ok = True
     check(_kind_ok, "说错名单名就拒（不接受猜）")
 
-    # A4b：三条拒绝还在，但归面板侧的 app/bot_store.py（bot 只转达它的话）
-    import app.bot_store as _bs
-
-    _bs_store: dict[str, str] = {_bs.KEY_QQ: "1000000001,1000000002"}
-    _bs_events: list[dict] = []
-    _bs_orig = (db.get_setting, db.set_setting)
-
-    def _bs_get(key, *, timeout=3.0):
-        return {"key": key, "value": _bs_store.get(key, ""), "updated_by": "bot:1000000001"}
-
-    def _bs_set(key, value, *, actor, timeout=3.0):
-        _bs_store[key] = value
-
-    class _BsBus:
-        @staticmethod
-        def publish(kind, **kw):
-            _bs_events.append({"kind": kind, **kw})
-            return 1
-
-    db.get_setting, db.set_setting = _bs_get, _bs_set
-    _bs_orig_bus = _bs._audit
-
-    def _bs_audit(key, number, action, before, after, actor):
-        _bs_events.append({"kind": "whitelist.change", "list": _bs.KIND_WORD[key],
-                           "action": action, "number": number,
-                           "before": ",".join(before), "after": ",".join(after), "actor": actor})
-
-    _bs._audit = _bs_audit
-    try:
-        check(_bs.list_state()["qq"] == ["1000000001", "1000000002"], "bot_store 直读库（端点的真源）")
-        _bs_events.clear()
-        check("不能删掉你自己" in _bs.remove("qq", "1000000001", actor="a", caller="1000000001"),
-              "不能删自己——面板侧同样拒")
-        check(_bs_store[_bs.KEY_QQ] == "1000000001,1000000002", "被拒时库里一个字都不动")
-        _bs_store[_bs.KEY_QQ] = "1000000001"
-        check("不能清空" in _bs.remove("qq", "1000000001", actor="a", caller="1000000002"),
-              "私聊名单不能删空（面板侧同样拒）")
-        _bs_store[_bs.KEY_QQ] = "1000000001,1000000002"
-        _bs.add("qq", "1000000003", actor="panel:test")
-        check(_bs_store[_bs.KEY_QQ].endswith("1000000003"), "bot_store 加号真写库")
-        check(bool(_bs_events) and _bs_events[-1]["action"] == "added"
-              and _bs_events[-1]["actor"] == "panel:test", "改动落 whitelist.change（面板侧审计）")
-    finally:
-        _bs._audit = _bs_orig_bus
-        db.get_setting, db.set_setting = _bs_orig
-
+    check(wl.state()["qq"] == ["1000000001"] and wl.state()["groups"] == ["2000100010", "2000100011"],
+          "state() 给出两张名单的当前值（给日志/面板用）")
     _desc = wl.describe()
     check("私聊" in _desc and "群" in _desc and "库（" in _desc, "看名单时连来源一起说")
 finally:
-    settingsmod.get, db.get_setting, db.set_setting, db.add_event = _wl_orig
     wl.api_client.get = _wl_orig_get
     wl.api_client.post = _wl_orig_post
     wl.CACHE_TTL = _wl_orig_ttl
@@ -3597,10 +3359,10 @@ check("白名单只能私聊改" in bot_onebot.answer(
     "群里发白名单：拒，且不碰 api")
 check("白名单" in bot_onebot.HELP, "帮助里要能看到这条命令")
 
-# 反向漂移：白名单只许 `app/whitelist.py` 读环境变量。别处再读一次，就会出现
+# 反向漂移：白名单只许 `app/bot/whitelist.py` 读环境变量。别处再读一次，就会出现
 # 「库里改了、某条路径还在看 env」的一半生效。
 _env_readers = []
-for _p in sorted((_R / "app").glob("*.py")):
+for _p in sorted((_R / "app").rglob("*.py")):
     if _p.name == "whitelist.py":
         continue
     _src = _p.read_text(encoding="utf-8")
@@ -3615,8 +3377,7 @@ check(_env_readers == [], f"白名单只有 whitelist.py 读 env（又有人在�
 # 存在性跟部署形态走、运行开关不缓存、写操作不在这一层。
 _root = Path(__file__).resolve().parent.parent
 _bp_src = (_root / "app/bot/bot_panel.py").read_text(encoding="utf-8")
-_nav_src = (_root / "app" / "nav.py").read_text(encoding="utf-8")
-_main_src = (_root / "app" / "bot" / "__init__.py").read_text(encoding="utf-8")
+_main_src = (_servesrc2 := (_root / "app/bot/serve.py").read_text(encoding="utf-8"))
 _pages_src = (_root / "app" / "bot" / "pages.py").read_text(encoding="utf-8")
 
 check("def installed()" in _bp_src and "_INSTALLED" in _bp_src,
@@ -3626,38 +3387,27 @@ check("def enabled()" in _bp_src and "_ENABLED_CACHE" not in _bp_src
       "运行开关不许缓存：写后要立刻生效，否则「点了停用还在回消息」")
 check('return default, "default"' in _bp_src and '"db"' in _bp_src and '"env"' in _bp_src,
       "开关清单要能说清值从哪来（库 / env / 出厂），否则看不出「改了为什么没生效」")
-check("find_spec" in _bp_src and "NAPCAT_API_URL" in _bp_src
-      and "find_spec" in _nav_src and "NAPCAT_API_URL" in _nav_src,
-      "bot 侧与面板侧的存在性判据必须同义（改一处要改另一处）")
-check("app.include_router(bot_panel.router)" in _main_src
-      and "nav_module.register(" in _main_src,
-      "/bot 的路由与导航项都只在「装了 bot」时注册（没装就是 404，不是前端藏）")
+check("find_spec" in _bp_src and "NAPCAT_API_URL" in _bp_src,
+      "存在性 = 模块在 + 通道配了（面板侧那一份在 app/nav.py，两处必须同义）")
+check("app.include_router(bot_panel.router)" in _main_src,
+      "/bot 的路由只在 bot 自己的进程里注册（面板那边没装就 404，不是前端藏）")
 check('RedirectResponse("/bot#groups", status_code=302)' in _pages_src,
       "/groups 只留一个 302 到 /bot#groups（旧书签不断，真相只剩一处）")
 check(not (_root / "web" / "groups.html").exists(),
       "web/groups.html 应该已经并进 bot.html 删掉——留着就是第二份真相")
-# bot.html 是两分支模板：拆成独立容器时只留「← 面板」链接，未拆时 include 面板的 _nav.html。
-# 它里面的 "<nav" 只是 include 路径的文本，渲染结果不产生 nav（/bot 实测 0），所以计数只看面板页面。
-_pages = [p for p in sorted((_root / "web").glob("*.html")) if p.name != "bot.html"]
-check(sum(p.read_text(encoding="utf-8").count("<nav") for p in _pages) == 1,
-      "全站只能有一个 <nav>（在 web/_nav.html 里）——手抄的每一处都会漂")
-check('include "_nav.html"' in (_root / "web" / "bot.html").read_text(encoding="utf-8"),
-      "/bot 也要走同一个导航机制，不能自己再写一遍")
-_db_src = (_root / "app" / "db.py").read_text(encoding="utf-8")
-check("def recent_events(" in _db_src and "since_id" in _db_src,
-      "events 要能按 id 增量读（C 步的总线靠这个游标续读）")
+# bot.html 是两分支模板：独立容器里只留「← 面板」链接，跟着面板跑时才 include `_nav.html`。
+# 这里只能验模板写了这支（渲染后 nav 的计数归面板仓的冒烟）。
+_bot_html = (_root / "web" / "bot.html").read_text(encoding="utf-8")
+check('{% if standalone %}' in _bot_html and 'include "_nav.html"' in _bot_html,
+      "/bot 有两种形态：独立时给一个回面板的链接，跟着面板跑时走同一个导航机制")
+# events 的增量读（since_id）在面板仓 app/db.py；bot 侧只经 /v1/events。
 
 # ---- 二维码走 sandboxd（用户 2026-11-12 选 ①）-----------------------------
 # app 在 sandboxd 上线后已经不挂 docker.sock，读 NapCat 容器里那张图必须另开口子。
 # 钉住三件事：那个口子只读一个固定路径、不许 exec、页面自己不去碰 docker。
-_sd_src = (_root / "app" / "sandboxd.py").read_text(encoding="utf-8")
-check('"/napcat-qr"' in _sd_src and "def _napcat_qr(" in _sd_src,
-      "sandboxd 要有只读的 /napcat-qr（app 不能为了读一张图把 docker.sock 要回来）")
-check("get_archive(" in _sd_src and "exec_run(" not in _sd_src,
-      "取二维码只能用 get_archive —— exec_run 等于给 sandboxd 开了「在别的容器里执行命令」的口子")
-check('NAPCAT_QR_PATH = os.environ.get("NAPCAT_QR_PATH", "/app/napcat/cache/qrcode.png")' in _sd_src,
-      "二维码路径要写死成常量（不从请求里拿路径，否则就是任意文件读取）")
-check("X-Qr-Mtime" in _sd_src and "X-Qr-Mtime" in _bp_src,
+# sandboxd 只在面板仓（`/napcat-qr` 只读口、get_archive、固定路径都在那边验）。
+# bot 侧要钉的是「页面只经同源 /api/bot/*、自己不许碰 docker」。
+check("X-Qr-Mtime" in _bp_src,
       "二维码要带生成时刻，否则页面没法说「这张码过期了没有」")
 check('@router.get("/api/bot/napcat-qr")' in _bp_src and "def napcat_qr(" in _bp_src,
       "面板要有一个转手端点：页面 <img> 只能打到 app，不能直接打 compose 内网")
@@ -3683,10 +3433,8 @@ check("hmac.compare_digest" in _bp_src and "RESTART_CODE_TTL = 180" in _bp_src,
       "重签要一次性确认码：常数时间比较 + 三分钟过期")
 check('client.delete(RESTART_CODE_KEY)' in _bp_src,
       "确认码用掉要立刻删——不然同一个码能重启两次")
-check('"/napcat-restart"' in _sd_src and "def restart_napcat(" in _sd_src,
-      "sandboxd 要有重启入口（重签必须重启 NapCat，而 app 已经没有套接字了）")
-check("container.restart(" in _sd_src and "naplib" not in _sd_src,
-      "重启只能针对那个固定名字的容器，不许接受请求里给的容器名")
+# 真正的重启入口在面板仓的 sandboxd（`/napcat-restart`，固定容器名、不接受请求里的名字）。
+# bot 侧只负责「发一次性确认码」，上面那两条已经钉住。
 
 # 开关校验的行为断言（纯函数，不花钱、不碰库）
 check(_bp._clean_switch("BOT_ENABLED", "off") == "0" and _bp._clean_switch("BOT_ENABLED", "开") == "1",
@@ -3794,86 +3542,54 @@ check("{% if standalone %}" in _bt_src and 'href="/"' in _bt_src,
 check('{% include "_nav.html" %}' in _bt_src,
       "同一份模板在没拆的部署里仍要 include 面板导航")
 
-_compose = __import__("yaml").safe_load((_R / "docker-compose.yml").read_text(encoding="utf-8"))
+_compose = __import__("yaml").safe_load((_R / "docker-compose.bot.yml").read_text(encoding="utf-8"))
 _services = _compose["services"]
-_bot_svc = _services.get("bot")
-check(_bot_svc is not None, "compose 里要有 bot 服务（步 1 的第二个进程）")
+_bot_svc = _services.get("bot") or {}
+check(bool(_bot_svc), "bot compose 里要有 bot 服务")
 check("app.bot.serve:app" in " ".join(_bot_svc.get("command") or []),
       "bot 服务的 command 必须是 uvicorn app.bot.serve:app")
 check(not _bot_svc.get("ports"),
       "bot 不开宿主端口：入口只有面板的反代 http://bot:8010")
 check(not any("docker.sock" in str(v) for v in (_bot_svc.get("volumes") or [])),
-      "bot 容器不许挂 docker.sock（读二维码走 sandboxd 的只读端点）")
-_env_app = _services["app"].get("environment") or {}
+      "bot 容器不许挂 docker.sock（读二维码走面板 sandboxd 的只读端点）")
 _env_bot = _bot_svc.get("environment") or {}
-# A4b：bot 没有 DATABASE_URL，所以这里也不该再拿它当「必须同源」的变量。
-_SHARED = {"SERVICE_TOKEN", "SERVICE_TOKEN_PREV", "REDIS_URL",
-           "SANDBOX_URL", "SANDBOX_TOKEN", "STT_URL", "GSV_URL", "GSV_TOKEN"}
-# 方向性的变量不进这份「同源」清单：`BOT_HEALTH_URL` 是 app 指向 bot 的探针地址，
-# bot 自己不能再探自己（会递归），所以它只该出现在 app 的 env 里。
-_DIRECTIONAL = {"BOT_HEALTH_URL"}
-_shared_keys = {k for k in _env_app
-                if (k.startswith(("BOT_", "NAPCAT_")) or k in _SHARED) and k not in _DIRECTIONAL}
-_missing = sorted(_shared_keys - set(_env_bot))
-check(not _missing, f"bot 服务缺了与 app 同源的这些变量（两边会各说各话）：{_missing}")
-# `docker compose run --rm app`（告警、健康检查、cron 都这么跑）的一次性容器里没有
-# 回环上的 8010，api_client 的默认 `127.0.0.1:8010` 会 Connection refused——于是
-# `_qq_target()` 读白名单失败、QQ 那条腿被记成 skipped（2026-11-15 真踩过）。
-check("app:8010" in str(_env_app.get("API_BASE_URL") or ""),
-      "app 的 env 也要写 API_BASE_URL=http://app:8010：一次性 run 容器里调 /v1 才连得上")
+check("DATABASE_URL" not in _env_bot,
+      "bot 不许有 DATABASE_URL：A4b 之后它一个库凭据都不该持有（读全走 /v1）")
+for _k in ("SERVICE_TOKEN", "REDIS_URL", "SANDBOX_URL", "STT_URL", "GSV_URL",
+           "BOT_TOKEN", "NAPCAT_REPORT_TOKEN"):
+    check(_k in _env_bot, f"bot 的 env 里要有 {_k}（少了它那一路会静默关掉）")
+check("app:8010" in str(_env_bot.get("API_BASE_URL")),
+      "bot 的 /v1 上游必须是面板 app：api_client 兜底的 127.0.0.1:8010 在 bot 容器里指它自己")
 check(str(_env_bot.get("BOT_INGRESS")) in ("1", "True", "true"),
-      "步 2 之后 BOT_INGRESS 必须是 1：NapCat 上报给 bot 容器了")
-check(str(_env_app.get("BOT_TICK")) in ("0", "False", "false"),
-      "app 不该再轮询主动说话（BOT_TICK=0）：两个进程各推一遍是这一步最容易犯的错")
-
-# ── 分组：默认组是面板，`--profile bot` 才是 bot 组 ────────────────────────────
-# 2026-11-17 拆组时定的：面板组不带 profile（`docker compose up -d` 就该起得动），
-# bot 组整组挂在 `--profile bot` 后面。判据不是「名字好看」，而是两条能起不来的假依赖。
-_bot_deps = set((_bot_svc.get("depends_on") or {}).keys())
-check("postgres" not in _bot_deps,
-      "bot 不许依赖 postgres：A4b 之后它零 DATABASE_URL，这条依赖只会让人以为它需要库")
-check("redis" not in _bot_deps,
-      "bot 不许依赖面板的 redis：它的状态全在 redis-bot 里")
-check("redis-bot" in _bot_deps and "sandboxd" in _bot_deps,
-      "bot 要依赖 redis-bot（自己的状态）与 sandboxd（取二维码）")
-check((_services.get("redis-bot") or {}).get("profiles") == ["bot"],
-      "redis-bot 只在 --profile bot 里起：它的唯一消费者是 bot 容器")
-check((_services.get("app") or {}).get("profiles") in (None, []),
-      "面板组（app）不能挂 profile：`docker compose up -d` 是所有人记在手上的命令")
-check((_bot_svc.get("profiles") or []) == ["bot"],
-      "bot 服务本身要挂在 --profile bot 后面")
-# 两份 quickstart 是「陌生人从零起」的路径，缺了就等于没拆。
-_qs_panel = _R / "docs" / "quickstart-panel.md"
-_qs_bot = _R / "docs" / "quickstart-bot.md"
-check(_qs_panel.exists() and _qs_bot.exists(),
-      "拆组要配套两份 quickstart：docs/quickstart-panel.md 与 docs/quickstart-bot.md")
-if _qs_panel.exists() and _qs_bot.exists():
-    _qs_p = _qs_panel.read_text(encoding="utf-8")
-    _qs_b = _qs_bot.read_text(encoding="utf-8")
-    check("POSTGRES_PASSWORD" in _qs_p and "LITELLM_MASTER_KEY" in _qs_p,
-          "面板 quickstart 要点名仅有的两项硬性变量")
-    check("--profile panel" in _qs_p and "别用" in _qs_p,
-          "面板 quickstart 要写清「不要用 --profile panel」（面板就是默认组）")
-    check("--profile bot" in _qs_b and "qr-url.sh" in _qs_b,
-          "bot quickstart 要给出起法与扫码那一步")
-    check("SERVICE_TOKEN" in _qs_b and "Bearer" in _qs_b,
-          "bot quickstart 要写清 /v1 的鉴权头是 Authorization: Bearer")
-
+      "BOT_INGRESS 必须是 1：NapCat 上报给 bot 容器了")
 check(str(_env_bot.get("BOT_TICK")) in ("1", "True", "true"),
       "收消息的那个进程要自己 tick（bot 的 BOT_TICK=1）")
-_srv_tick = (_R / "app/bot/serve.py").read_text(encoding="utf-8")
-check("def start_tick(" in _srv_tick and "_STOP = start_tick()" in _srv_tick,
-      "bot 入口要自己起主动说话线程，否则步 2 之后没人 tick")
-_mon_src = (_R / "app/monitor.py").read_text(encoding="utf-8")
-check("_bot.tick_enabled()" in _mon_src,
-      "app 的监控线程要先问 bot 现在是不是它说话（所有权跟着入站口走）")
 check(str(_env_bot.get("BOT_STANDALONE")) in ("1", "True", "true"),
       "独立容器里要 BOT_STANDALONE=1：不然页面 include 不到面板的导航模板")
-check("app:8010" in str(_env_bot.get("API_BASE_URL")),
-      "bot 的 /v1 上游必须是 app：api_client 兜底的 127.0.0.1:8010 在 bot 容器里指它自己")
-_main_gate = (Path(__file__).resolve().parent.parent / "app/main.py").read_text(encoding="utf-8")
-check('request.url.path.startswith("/v1/")' in _main_gate,
-      "浏览器的身份闸要放行 /v1：bot 是另一台机器，没有 cookie；不放行会被 303 到登录页且看起来是 200")
+_srv_tick = (_R / "app/bot/serve.py").read_text(encoding="utf-8")
+check("def start_tick(" in _srv_tick and "_STOP = start_tick()" in _srv_tick,
+      "bot 入口要自己起主动说话线程，否则没人 tick")
+
+# 拆仓后这份 compose 只写自己这一组：跨组的 app/sandboxd 写不进 depends_on
+# （compose 看不见别的文件里的服务），所以只钉「别把面板的依赖抄回来」。
+_bot_deps = set(_bot_svc.get("depends_on") or {})
+check("postgres" not in _bot_deps,
+      "bot 不许依赖 postgres：零 DATABASE_URL，这条依赖只会让人以为它需要库")
+check("redis" not in _bot_deps,
+      "bot 不许依赖面板的 redis：它的状态全在 redis-bot 里")
+check("redis-bot" in _bot_deps,
+      "bot 要依赖 redis-bot（它自己的状态在那里）")
+_redis_bot = _services.get("redis-bot") or {}
+check(bool(_redis_bot) and "healthcheck" in _redis_bot,
+      "redis-bot 要有健康检查：bot 的 depends_on 等的是 service_healthy")
+check(any("/data" in str(v) for v in (_redis_bot.get("volumes") or [])),
+      "redis-bot 的数据要落在命名卷上：容器重建不能把她今天的额度清零")
+_net = (_compose.get("networks") or {}).get("default") or {}
+check(_net.get("external") is True and _net.get("name") == "work-as-team_default",
+      "默认网络必须 external 指面板那份：两仓各自 compose 还能互相解析名字")
+_vols = _compose.get("volumes") or {}
+check(all((v or {}).get("external") is True for v in _vols.values()) and len(_vols) == 5,
+      "五个命名卷都要 external（brain-home / napcat-qq / napcat-config / stt-models / redis-bot-data）：卷里有登录态与记忆，不能由 bot 仓自己新建")
 
 # ---- Telegram：第二条聊天入口（M3.26）--------------------------------------
 # 为什么要它：QQ 那条腿绑在 NapCat 的登录态上（整机重启必掉、掉完只能人工扫码）。
@@ -4086,16 +3802,12 @@ _gs_src = _bot_srcs.get("group_settings.py", "")
 check('api_client.post("/v1/bot/groups"' in _gs_src,
       "群设置的写要走 /v1/bot/groups")
 check("def invalidate(" in _gs_src, "写完要能失效（bot 自己读完立刻丢快照）")
-_store_src = (_R / "app/bot_store.py").read_text(encoding="utf-8")
-check("def list_state(" in _store_src and "def add(" in _store_src and "def remove(" in _store_src
-      and "def group_rows(" in _store_src and "def group_set(" in _store_src,
-      "app/bot_store.py 是白名单/群设置的唯一写者与真相（面板侧）")
-check("不能删掉你自己" in _store_src and "私聊名单不能清空" in _store_src,
-      "三条拒绝要跟着真源搬到 bot_store（否则 /v1 写口能删光自己）")
-_api_src = (_R / "app/api_v1.py").read_text(encoding="utf-8")
-check("bot_store.list_state()" in _api_src and "bot_store.group_rows()" in _api_src
-      and "bot_store.add(" in _api_src and "bot_store.group_set(" in _api_src,
-      "/v1/bot/whitelist 与 /v1/bot/groups 直连 bot_store，不要再转发回 bot（A4a 的「端点问自己」）")
+# `app/bot_store.py`（表归面板）与 `/v1/bot/*` 的实现都在面板仓：bot 这一侧只验
+# 「写走 HTTP、读走 HTTP」，真源那半边由面板仓的冒烟盯着。
+check('api_client.get("/v1/bot/whitelist"' in _wl_src or "api_client.get(" in _wl_src,
+      "白名单的读也要走 /v1/bot/whitelist（bot 不持库凭据）")
+check('api_client.get("/v1/bot/groups"' in _gs_src or "api_client.get(" in _gs_src,
+      "群设置的读走 /v1/bot/groups")
 check("DATABASE_URL" not in _env_bot,
       "bot 服务不许再有 DATABASE_URL：A4b 之后它连库凭据都不该有")
 
@@ -4119,32 +3831,11 @@ check('appr.setAttribute("href"' in _bjs_p2,
       "href 变化才写（每 2 秒重设同一个属性会让浏览器重排）")
 check("APPROVAL_FRESH_DAYS" in _bp_src and "7" in _bp_src,
       "徽标只数最近几天新增（历史堆积不该变成「要我现在动手」的信号）")
-_pa_src = (_R / "app/prune_approvals.py")
-check(_pa_src.exists() and "def stale(" in _pa_src.read_text(encoding="utf-8"),
-      "历史积压要有清理脚本（app/prune_approvals.py）")
-_pa_text = _pa_src.read_text(encoding="utf-8")
-check("resolve_approval(" in _pa_text and 'status="cancelled"' in _pa_text,
-      "清理走 resolve_approval(status='cancelled')，不直写 SQL（等待标记只能由这个函数清）")
-check("approval.expired" in _pa_text,
-      "每条清理都要留痕（approval.expired）")
-check((_R / "scripts/prune-approvals.sh").exists(),
-      "清理脚本要有一行入口（container 里才有 DATABASE_URL）")
-_prune_sh = (_R / "scripts/prune-approvals.sh").read_text(encoding="utf-8")
-check("python -m app.alerts" in _prune_sh and "prune.failed" in _prune_sh,
-      "清理失败要发告警（cron 只写日志，而日志没有人看）")
-check('--dedup-key "prune-approvals/$(date' in _prune_sh and "--silence 720" in _prune_sh,
-      "告警按天去重 + 12 小时静默：同一件事一天最多叫一次")
-check('exit "$status"' in _prune_sh and "set -euo pipefail" not in _prune_sh,
-      "要接住子进程退出码再决定叫不叫：`set -e` 会提前退出，告警失败也不许覆盖原退出码")
+# 审批积压的清理（`app/prune_approvals.py` + `scripts/prune-approvals.sh`）在面板仓：
+# 它要库凭据，而 bot 一个都没有。等价断言留在面板仓。
 
-# 观测脚本读不到要叫得响：cron 只写日志，而日志没有人看。
-_obs_text = (_R / "scripts/observe.sh").read_text(encoding="utf-8")
-check("python -m app.alerts" in _obs_text and "observe.failed" in _obs_text,
-      "observe.sh 有项读不了时要发告警（不是只往日志里写一行）")
-check('--dedup-key "observe/$(date' in _obs_text and "--silence 720" in _obs_text,
-      "告警按天去重 + 12 小时静默：同一件事一天最多叫一次")
-check('if [ "$FAILED" -ne 0 ]' in _obs_text,
-      "只在「读不了」时叫；读数不达标是给人看的判断，不是故障")
+# 观测脚本（`scripts/observe.sh`）在面板仓：它读面板的 journal 与容器日志。
+# bot 仓只有其中「表情台账」那一份（`scripts/sticker-stats.sh`），这里不再断言它。
 
 # 深链：任务号是门牌，不是要在这里展开的东西。
 _bhtml_p2 = (_R / "web/bot.html").read_text(encoding="utf-8")
