@@ -99,8 +99,14 @@ bash scripts/qr-url.sh --refresh --png     # 打印容器内二维码路径并�
    拆完之后她的「项目文档」要靠 `/v1/docs` 取。
 3. `app/bus.py` 的进程内订阅只在 bot 进程内有效；跨进程推送走面板的 `task-push` 桥。
    等面板把事件总线也拆过来，这块可以合并。
-4. CI 还没建（bot 那一半冒烟要连面板，得先有 compose 起的 app）。
-5. `Dockerfile.bot` 仍是 `COPY . .`，镜像里会带上 `tests/` 与 `packages/`（现在无害，瘦身另说）。
+4. ~~CI 还没建~~ 已建：`.github/workflows/ci.yml` 先按同名造出 external 网络与五个卷，
+   再 `config -q` → `build` → 起 `redis-bot` → **在镜像里**跑 `tests/test_smoke_bot.py`。
+   不需要面板 app：冒烟里对 `/v1` 的调用全是打桩的，NapCat 与 brain 也是桩。
+5. ~~`COPY . .` 未瘦身~~ 已收：`Dockerfile.bot` 逐项 `COPY`（`app` / `brain` / `packages` /
+   `config` / `web` / `scripts` / `tests` + compose + Dockerfile），`docs/` 与 `README.md`
+   由 `.dockerignore` 挡在上下文外。镜像总大小仍是 **1.2 GB**——那是 `funasr`/`torch` 这些
+   依赖的体积，瘦身省下的是「不该进层的东西」，不是 GB。清单漂移由冒烟兜住：
+   少 COPY 一项，读它的断言当场 `FileNotFoundError`。
 
 ## 脱敏
 
