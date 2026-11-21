@@ -19,7 +19,16 @@
 set -uo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
-CONTAINER="${QR_CONTAINER:-work-as-team-napcat-1}"
+# 容器名不再写死：拆仓后 NapCat 由 `docker-compose.bot.yml` 起（`wat-bot-napcat-1`），
+# 老部署里是 `work-as-team-napcat-1`。按 compose 服务名找，两边都能用；
+# 找不到就退回老名字（让报错信息保持原样，别把「没起来」说成「名字不对」）。
+_default_napcat() {
+    local found
+    found=$(docker ps -a --filter "label=com.docker.compose.service=napcat" \
+        --format '{{.Names}}' 2>/dev/null | head -1)
+    echo "${found:-work-as-team-napcat-1}"
+}
+CONTAINER="${QR_CONTAINER:-$(_default_napcat)}"
 QR_PATH="/app/napcat/cache/qrcode.png"
 FRESH=0
 PNG=0
