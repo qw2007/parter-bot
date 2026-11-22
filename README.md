@@ -36,11 +36,22 @@ docker compose -f docker-compose.bot.yml up -d
 前提：面板先起（`app` 在 `work-as-team_default` 上，`sandboxd` 也是）。
 启动顺序反了会看到 bot 一直重试 `/v1`。
 
-打镜像时**换 pip 源**，否则在这台机器上光 `jieba` 那个 19 MB 的包就要等好几分钟：
+**同机部署时不要复制面板那份 `.env`**，直接指向它，免得两边值悄悄漂：
+
+```bash
+cd /root/parter-bot && docker compose -f docker-compose.bot.yml \
+  --env-file /root/work-as-team/.env up -d
+```
+
+打镜像时**换源**，否则在这台机器上光 `jieba` 那个 19 MB 的包就要等好几分钟，
+`brain` 更狠——默认 Debian 源卡在 `libicu72` 上，整轮 70 分钟走不完：
 
 ```bash
 docker compose -f docker-compose.bot.yml build \
   --build-arg PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple bot
+docker compose -f docker-compose.bot.yml build \
+  --build-arg APT_MIRROR=mirrors.cloud.aliyuncs.com \
+  --build-arg NPM_REGISTRY=https://registry.npmmirror.com brain
 ```
 
 首提交（`59c3dc3`）时的验收：既有镜像挂载本仓跑 19 个模块 import → `bad: 0`；
@@ -75,6 +86,21 @@ cd /root/parter-bot && docker compose -f docker-compose.bot.yml \
 ```bash
 bash scripts/qr-url.sh --refresh --png     # 打印容器内二维码路径并拷出来
 ```
+
+## 2026-11-22：六个服务全部归本仓
+
+这一天之前只有 `bot` 一个服务来自本仓，`napcat/brain/stt/gsv/redis-bot` 还在面板 compose 里。
+现在整组都在 `wat-bot` 项目下（`docker compose -f docker-compose.bot.yml ps` 应看到六个），
+面板只剩 `app/postgres/redis/litellm/sandboxd/dsh-runner`。
+
+记忆也跟着过来了：`brain/memory/` 在本仓、不在面板仓（备份 `/root/wip-cutover/brain-runtime-*.tgz`）。
+所以看读数的脚本必须**在本仓跑**，或者显式 `BRAIN_DIR=/root/parter-bot/brain`：
+
+```bash
+cd /root/parter-bot && bash scripts/observe.sh        # 五项一条命令，数据源是本仓 brain + 本仓容器日志
+```
+
+`scripts/*.sh` 里凡是取容器名/日志的地方都按本仓的 `wat-bot-*` 写；面板那份是给面板用的，别混。
 
 ## 与面板的契约（改这里之前先看）
 
