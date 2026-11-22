@@ -1,0 +1,9 @@
+# 统一 LF。
+#
+# 理由：本项目的运行环境是 Linux（Docker 容器与 VPS 宿主），CRLF 会破坏
+#   - Dockerfile 的续行（\ 后面多一个 CR 就不是续行了）
+#   - shell 脚本（报 `set: pipefail: invalid option name` 或 `/bin/sh^M: bad interpreter`）
+#   - YAML（部分解析器不接受 CRLF）
+# 而本机 git 的 core.autocrlf=true（Windows 版 git 的默认），不写这一条，
+# Windows 工作区检出的是 CRLF——本地改完 scp 到宿主就会撞上面那两条。
+* text=auto eol=lf
