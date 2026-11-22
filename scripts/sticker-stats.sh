@@ -56,7 +56,9 @@ PY
 
 echo "--- 真的发出去 / 丢掉了 ---"
 # --since 只认 168h 这种写法，7d 会被 docker 拒（"failed to parse value as time or duration"）
-LOGS=$(docker logs --since "$((DAYS * 24))h" work-as-team-app-1 2>/dev/null || true)
+# 容器名随拆仓变了：本仓是 wat-bot-bot-1，老部署叫 work-as-team-app-1。
+APP_C=$(docker ps --format '{{.Names}}' 2>/dev/null | grep -m1 -E '^(wat-bot-bot-1|work-as-team-app-1)$' || true)
+LOGS=$(docker logs --since "$((DAYS * 24))h" "${APP_C:-wat-bot-bot-1}" 2>/dev/null || true)
 if [ -z "$LOGS" ]; then
   echo "窗口里没有 app 日志（容器刚重建过？这一项跳过，journal 的数字仍然算数）"
   exit 0

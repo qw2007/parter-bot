@@ -65,9 +65,13 @@ run_child "⑤ 承诺账本（P5：写了几条、兑现几条、工具调用过
 
 # ---- ② 语音字数：这一项没有现成脚本，数据只有两处合起来能回答 ----
 section "② 语音（BOT_VOICE_MAX_CHARS 到底该 25 还是 20）"
-VOICE_MAX="$(docker compose exec -T bot sh -lc 'printf %s "$BOT_VOICE_MAX_CHARS"' 2>/dev/null | tr -d '\r' || true)"
+VOICE_MAX="$(docker exec wat-bot-bot-1 printenv BOT_VOICE_MAX_CHARS 2>/dev/null | tr -d '\r' || true)"
 if [ -z "$VOICE_MAX" ]; then
-  VOICE_MAX="$(grep -E '^BOT_VOICE_MAX_CHARS=' .env 2>/dev/null | tail -1 | cut -d= -f2- || true)"
+  # 本仓没有 .env（共用面板那份），两处都试
+  for f in .env ../work-as-team/.env; do
+    VOICE_MAX="$(grep -E '^BOT_VOICE_MAX_CHARS=' "$f" 2>/dev/null | tail -1 | cut -d= -f2- || true)"
+    [ -n "$VOICE_MAX" ] && break
+  done
 fi
 if [ -z "$VOICE_MAX" ]; then
   hint "读不到 BOT_VOICE_MAX_CHARS（bot 容器没起、.env 也没有）"
@@ -163,13 +167,19 @@ PY
 # 只在「有项读不了」时叫——读数不达标（P95 超了、语音没用上）是给人看的判断，不是故障。
 if [ "$FAILED" -ne 0 ]; then
   detail="五项观测有 ${#NOTES[@]} 项读不了：$(printf '%s；' "${NOTES[@]}")跑 bash scripts/observe.sh 看细节"
-  docker compose run --rm -T --no-deps app python -m app.alerts \
-      --kind observe.failed \
-      --detail "$detail" \
-      --severity warn \
-      --dedup-key "observe/$(date '+%F')" \
-      --silence 720 >/dev/null 2>&1 \
-    || hint "告警没送出去（app 容器或库不可用）——这一条本身也要查"
+  # 告警腿在面板仓（app 容器 + 库）。本仓单独部署时它不在场：照原样跑只会
+  # 天天报「告警没送出去」，所以先看有没有那个 compose —— 没有就只留日志。
+  if [ -f docker-compose.yml ] && grep -q '^  app:' docker-compose.yml; then
+    docker compose run --rm -T --no-deps app python -m app.alerts \
+        --kind observe.failed \
+        --detail "$detail" \
+        --severity warn \
+        --dedup-key "observe/$(date '+%F')" \
+        --silence 720 >/dev/null 2>&1 \
+      || hint "告警没送出去（app 容器或库不可用）——这一条本身也要查"
+  else
+    hint "面板仓不在场（没有 app 容器）：这条只进日志，不会发 QQ"
+  fi
 fi
 
 exit "$FAILED"

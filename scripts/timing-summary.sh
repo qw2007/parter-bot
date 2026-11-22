@@ -40,7 +40,7 @@ JSONL="${JSONL:-$BRAIN/memory/timing.jsonl}"
 tmp=$(mktemp)
 trap 'rm -f "$tmp"' EXIT
 
-( cd "$REPO" && docker compose --profile bot logs --since "$SINCE" brain 2>/dev/null \
+( cd "$REPO" && docker logs --since "$SINCE" wat-bot-brain-1 2>/dev/null \
     | grep -o '\[timing\].*' || true ) > "$tmp"
 
 MODE="$MODE" SINCE="$SINCE" MIN_N="$MIN_N" python3 - "$JSONL" "$tmp" <<'PY'
