@@ -7,3 +7,4 @@
 # 而本机 git 的 core.autocrlf=true（Windows 版 git 的默认），不写这一条，
 # Windows 工作区检出的是 CRLF——本地改完 scp 到宿主就会撞上面那两条。
 * text=auto eol=lf
+*.sh text eol=lf

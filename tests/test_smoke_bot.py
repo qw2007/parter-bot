@@ -98,8 +98,8 @@ class FakeApi:
                     "daily_budget": {"spend": 0.42, "limit": 2.0}}
         if path == "/api/backup":
             return {"ok": True, "dir": "/srv/backups", "count": 2, "files": [
-                {"name": "wat-20260101-000000.dump", "mb": 0.2, "ts": "2026-10-25T21:04:27"},
-                {"name": "config-20261025-210427.tgz", "mb": 0.1, "ts": "2026-10-25T21:04:27"},
+                {"name": "wat-20260101-000000.dump", "mb": 0.2, "ts": "2026-01-01T00:00:00"},
+                {"name": "config-20261025-210427.tgz", "mb": 0.1, "ts": "2026-01-01T00:00:00"},
             ]}
         if path == "/api/kill":
             return {"ok": True, "active": [{"id": 21, "scope": "task", "target": "70"}],

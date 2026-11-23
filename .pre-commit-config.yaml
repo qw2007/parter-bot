@@ -1,0 +1,11 @@
+# 本地 pre-commit：挡住「真实号 / 域名 / IP / 备份名」进提交。
+# 用：pipx install pre-commit && pre-commit install
+repos:
+  - repo: local
+    hooks:
+      - id: pii-scan
+        name: 隐私与密钥扫描（形状 + 占位白名单）
+        entry: sh scripts/pii-scan.sh
+        language: system
+        pass_filenames: false
+        always_run: true
