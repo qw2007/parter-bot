@@ -156,6 +156,9 @@ cd /root/parter-bot && bash scripts/observe.sh        # 五项一条命令，数
 sh scripts/pii-scan.sh          # 扫工作树；退出码 1 = 有命中
 ```
 
+形状判据必然误报，所以测试与示例里**编出来的**号写在 `.pii-allow`（一行一个，按字面匹配）。
+判断标准只有一条：**真实的号永远不写进去**；写进去的一定是编的。
+
 装上 pre-commit 后它会自动跑：
 
 ```bash
