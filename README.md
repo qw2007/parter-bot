@@ -102,6 +102,42 @@ cd /root/parter-bot && bash scripts/observe.sh        # 五项一条命令，数
 
 `scripts/*.sh` 里凡是取容器名/日志的地方都按本仓的 `wat-bot-*` 写；面板那份是给面板用的，别混。
 
+## ⚠️ 重新克隆本仓会删掉她的记忆
+
+`brain/memory/`（事实、人物档案、journal、承诺账本）与 `brain/persona/` 是**运行时数据，不在 git 里**。
+所以下面这种操作等于删档：
+
+```bash
+mv parter-bot parter-bot.old && git clone … parter-bot && rm -rf parter-bot.old   # ← memory 一起没了
+```
+
+而且 `brain` 容器的 bind mount 指向**旧 inode**：宿主目录被 `mv`/`rm` 之后，容器里 `cwd` 会变成
+指向已删除目录，`dsh` 子进程一启动就 `ENOENT: uv_cwd`，表现为「每条消息都回失败话术」。
+（2026-11-24 真实发生过一次，见下。）
+
+**要重新克隆之前**：
+
+```bash
+bash scripts/backup-memory.sh          # 存到 /root/backups/brain-memory-<时间戳>.tgz
+```
+
+克隆完再恢复（只恢复 memory，persona 走 git，避免把真实号码带进库）：
+
+```bash
+tar xzf /root/backups/brain-memory-*.tgz -C /root/parter-bot/brain --exclude 'persona*'
+chown -R 10001:10001 /root/parter-bot/brain/memory
+docker compose -f docker-compose.bot.yml --env-file /root/work-as-team/.env \
+  up -d --no-deps --force-recreate brain
+```
+
+**换了目录就要重建容器**——bind mount 不会跟着 `mv` 走。
+
+宿主的每日备份（`/etc/cron.d/wat-memory-backup`，04:30）：
+
+```bash
+30 4 * * * root cd /root/parter-bot && bash scripts/backup-memory.sh >> /var/log/wat-memory-backup.log 2>&1
+```
+
 ## 与面板的契约（改这里之前先看）
 
 | 用途 | 端点 |
