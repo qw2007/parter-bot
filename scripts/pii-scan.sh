@@ -38,6 +38,10 @@ else
 fi
 
 hits=0
+# 文件清单用 `git ls-files` 全量——**不排除 *.example**。
+# 示例文件也在仓库里，往里面抄真值等于换个地方泄露（2026-11-24 面板仓踩过，
+# 因为他们把 `*.example` 整类排除了，于是"硬名单有它"和"示例里有它"能同时成立）。
+# 这条由 scripts/pii-scan-selftest.sh 钉住：注入 → 必须红；还原 → 必须绿。
 files=$(git ls-files | grep -vE '\.(png|jpg|jpeg|gif|webp|zip|gz|tar|silk|wav|mp3|onnx|pth|ckpt)$')
 for f in $files; do
   [ -f "$f" ] || continue
