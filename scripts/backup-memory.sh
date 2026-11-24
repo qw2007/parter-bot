@@ -34,7 +34,8 @@ if ! tar tzf "$OUT" >/dev/null 2>&1; then
   echo "备份坏了：$OUT" >&2
   exit 1
 fi
-if ! tar tzf "$OUT" | grep -qE 'memory/(facts\.md|people/)'; then
+LIST="$(tar tzf "$OUT")"
+if ! printf '%s\n' "$LIST" | grep -qE 'memory/(facts\.md|people/)'; then
   echo "备份内容可疑（没有 facts.md 也没有 people/）：$OUT" >&2
   exit 1
 fi
