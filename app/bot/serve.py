@@ -93,7 +93,7 @@ def create_app() -> FastAPI:
         probes: dict[str, dict] = {}
         for name, fn in (("napcat", health.napcat), ("bot", health.report),
                          ("telegram", telegram.state), ("stt", health.stt),
-                         ("gsv", health.gsv)):
+                         ("gsv", health.gsv), ("deepseek", health.deepseek)):
             try:
                 probes[name] = fn()
             except Exception as exc:  # noqa: BLE001 —— 探针不许把 /health 弄成 500

@@ -133,6 +133,36 @@ def stt() -> dict:
     return {"ok": ok, "detail": "在（模型%s）" % ("已加载" if data.get("loaded") else "未加载")}
 
 
+def deepseek() -> dict:
+    """她的脑子还有没有钱（DeepSeek 余额）。
+
+    为什么必须单列一条：余额耗尽的表现是「所有回复都变成失败话术」，与模型故障、
+    网络故障、key 被吊销长得一模一样——等用户先发现「她答不上来」，已经花掉一轮排障。
+    阈值 `BOT_BALANCE_MIN_CNY`（默认 10 元）：低于它算 degraded，但别的东西不受影响。
+
+    读的是 brain 的 `GET /balance`（key 只存在 brain 容器里，这里不复制一份）：
+    brain 自己没通时返回 ok=True 并指路——那是 `brain` 组件的红，不该在这一条重复报。
+    """
+    from . import brain
+
+    data = brain.balance()
+    if not data:
+        return {"ok": True, "detail": "读不到余额（brain 没通，另见 brain 那条）"}
+    if data.get("ok") is False:
+        return {"ok": False, "detail": "DeepSeek 查不动：%s" % (data.get("detail") or "未知原因")}
+    total = float(data.get("total") or 0.0)
+    currency = data.get("currency") or "CNY"
+    try:
+        floor = float(os.environ.get("BOT_BALANCE_MIN_CNY") or "10")
+    except ValueError:
+        floor = 10.0
+    if not data.get("available", True):
+        return {"ok": False, "detail": "账户不可用（余额 %s %s）" % (total, currency)}
+    if total < floor:
+        return {"ok": False, "detail": "余额 %s %s，低于阈值 %s，快没钱说话了" % (total, currency, floor)}
+    return {"ok": True, "detail": "余额 %s %s（阈值 %s）" % (total, currency, floor)}
+
+
 def gsv() -> dict:
     """千夏音色（compose 里的 `gsv`）。坏掉的表现是「她换成微软音色」，不报错。"""
     from .. import gsv as gsv_mod

@@ -238,6 +238,23 @@ def people(limit: int = 8, timeout: float | None = None) -> list[dict]:
     return [r for r in (rows or []) if isinstance(r, dict)]
 
 
+def balance(timeout: float | None = None) -> dict:
+    """DeepSeek 余额（`GET /balance`，由 brain 代问，key 不离开 brain 容器）。
+
+    返回 `{}` 表示「brain 没通/没答」——那由 `brain` 那条组件报红，这里不重复。
+    返回带 `ok: False` 表示 brain 答了但 DeepSeek 那边不对劲（key 失效、接口挂了）。
+    """
+    base = url()
+    if not base:
+        return {}
+    try:
+        with urllib.request.urlopen(base + "/balance", timeout=timeout or 8) as resp:
+            data = json.loads(resp.read().decode("utf-8") or "{}")
+    except Exception:  # noqa: BLE001
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 def state() -> dict:
     """给 /api/monitor 用：大脑接没接、超时多少。不探活（探活会把 3 秒冷启动摊到页面上）。"""
     base = url()

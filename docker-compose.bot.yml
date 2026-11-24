@@ -84,6 +84,7 @@ services:
       GSV_URL: ${GSV_URL:-}
       GSV_TIMEOUT: ${GSV_TIMEOUT:-90}
       GSV_TOKEN: ${GSV_TOKEN:-}
+      BOT_BALANCE_MIN_CNY: ${BOT_BALANCE_MIN_CNY:-10}   # 余额低于它 /health 变 degraded
       BOT_STANDALONE: "1"   # 页面用「← 面板」一个链接，不 include 面板导航
       BOT_INGRESS: "1"
       BOT_TICK: "1"

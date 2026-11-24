@@ -805,6 +805,49 @@ const server = createServer(async (req, res) => {
       sessions: { path: sessionsPath, fallback: sessionsPath !== SESSIONS },
     });
   }
+  // GET /balance —— 她的脑子还有没有钱（DeepSeek 余额）。
+  // 为什么由 brain 代问：厂商 key 只在这台容器里，bot 与面板都不该再复制一份。
+  // 60 秒缓存：`/health` 每隔几秒被探一次，别把余额查询也变成轮询那个接口。
+  let balanceCache = { at: 0, data: null };
+  if (req.method === 'GET' && req.url === '/balance') {
+    const now = Date.now();
+    if (balanceCache.data && now - balanceCache.at < 60_000) return send(200, balanceCache.data);
+    const key = (process.env.DEEPSEEK_API_KEY || '').trim();
+    if (!key) {
+      balanceCache = { at: now, data: { ok: false, detail: '没配 DEEPSEEK_API_KEY' } };
+      return send(200, balanceCache.data);
+    }
+    try {
+      const resp = await fetch('https://api.deepseek.com/user/balance', {
+        headers: { authorization: `Bearer ${key}` },
+        signal: AbortSignal.timeout(8000),
+      });
+      const body = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(`HTTP ${resp.status} ${JSON.stringify(body).slice(0, 120)}`);
+      const infos = body.balance_infos || [];
+      const cny = infos.find((i) => i.currency === 'CNY') || infos[0] || {};
+      balanceCache = {
+        at: now,
+        data: {
+          ok: true,
+          available: body.is_available !== false,
+          currency: cny.currency || 'CNY',
+          total: Number(cny.total_balance || 0),
+          granted: Number(cny.granted_balance || 0),
+          topped_up: Number(cny.topped_up_balance || 0),
+          at: new Date().toISOString(),
+        },
+      };
+      return send(200, balanceCache.data);
+    } catch (exc) {
+      balanceCache = {
+        at: now,
+        data: { ok: false, detail: `${(exc && exc.name) || 'Error'}: ${String((exc && exc.message) || exc).slice(0, 140)}` },
+      };
+      return send(200, balanceCache.data);
+    }
+  }
+
   // GET /memory —— 运行时记忆文件在不在（给 app 的 /health 与探针用）。
   // 只报「有哪些/缺哪些」，不吐内容：记忆里有用户的原话。
   if (req.method === 'GET' && req.url === '/memory') {
