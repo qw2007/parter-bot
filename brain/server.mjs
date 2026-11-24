@@ -823,7 +823,7 @@ const server = createServer(async (req, res) => {
         signal: AbortSignal.timeout(8000),
       });
       const body = await resp.json().catch(() => ({}));
-      if (!resp.ok) throw new Error(`HTTP ${resp.status} ${JSON.stringify(body).slice(0, 120)}`);
+      if (!resp.ok) throw new Error(`HTTP ${resp.status} ${String(JSON.stringify(body)).substring(0, 100)}`);
       const infos = body.balance_infos || [];
       const cny = infos.find((i) => i.currency === 'CNY') || infos[0] || {};
       balanceCache = {
