@@ -169,17 +169,37 @@ pipx install pre-commit && pre-commit install
 本仓就发生过两次（README 的 NapCat 日志样例、`group-tool-audit.sh` 的格式示例），
 所以要有能随时跑的那条命令，而不是相信记忆。
 
+## 2026-11-24：历史洗过一遍
+
+`git filter-repo` 两轮（`--replace-text` + `--message-callback`），25 → **24** 个提交：
+
+| 项 | 洗完的读数 |
+| --- | --- |
+| `pii-scan.sh --strict` | clean |
+| `pii-scan-selftest.sh` | ok（注入→红，还原→绿） |
+| `history-scan.sh`（全历史逐条） | 0 |
+| `history-scan.sh --head` | 干净 |
+| 冒烟（新镜像里跑） | `PASS 897` |
+| 旧哈希 `git cat-file -t` | `dc10387`/`ff43376`/`59c3dc3` 全部 `Not a valid object name` |
+
+少掉的那个提交是「补掉两处漏网的真实号码」：它修的问题被全局替换覆盖后，diff 变空，filter-repo 顺手丢掉。
+
+**为什么要跑两轮**：第一轮只写了真实形态（`wat.example.com` 这种），复查发现还有**转义形态**
+（`wat\.gatedship\.com`——讲"硬名单是 grep -E 正则"时抄进注释和提交信息里的）。
+同一件事有「值形态」和「正则形态」两种写法，只扫一种等于只扫了一半。第二轮补上转义形态与兜底才归零。
+
+回滚点是两个 bundle（`bot-pre-filter.bundle`、`bot-pre-filter-backup.bundle`，各 694890 B，
+`git bundle verify` → `The bundle records a complete history`）。**验收全过之后再删**，这是现在还唯一能取到旧值的东西。
+
+GitHub 侧只能做到「旧哈希从 ref 上消失、`fetch <旧哈希>` 取不到」；服务端对象何时真正回收不由我们决定。
+
 ## v0.1 之前（硬绑定，别让"下次再说"变成本意）
 
-- [ ] **历史清洗**：`sh scripts/history-scan.sh` 逐条查（它只认 `.pii-hard.local` 里的
-      **纯字面**条目；带反斜杠的是正则，`-S` 会失配，查出来的 0 是假绿）。
-      当前读数：命中 3 条（备份名前缀 2 个提交、主号 5 个、旧群号 4 个），
-      `--head` 为 0 —— 说明「tip 干净、历史还脏」。
-- [ ] **洗完还要 gc**，否则对象仍在：裸库 `git reflog expire --expire=now --all && git gc --prune=now`，
-      VPS 上的 clone 同样跑一遍（`--aggressive` 更彻底），验收通过后再删回滚用的 bundle。
-      判据：拿洗之前的某个旧哈希 `git cat-file -t <旧哈希>` 必须报 `Not a valid object name`。
-- [ ] **三条一起验收**：全新 `--no-local` 克隆后 tip 干净 + `history-scan.sh` 为 0 + 冒烟 `PASS 897`。
-      只验第一条会漏掉「历史里还在、只是当前版本删了」——那正是现在的状态。
+- [x] **历史清洗**：2026-11-24 做完，读数见上一节。
+- [x] **洗完还要 gc**：裸库 `reflog expire` + `gc --prune=now` 已跑，VPS 上的 clone 也重克隆过。
+      判据（旧哈希 `cat-file -t` 报 `Not a valid object name`）已验。
+- [x] **三条一起验收**：`--no-local` 克隆 tip 干净 + `history-scan.sh` 为 0 + 冒烟 `PASS 897`，三条都过。
+- [ ] **删回滚 bundle**（`bot-pre-filter*.bundle`）——留到最后一步，别提前。
 - [ ] **CHANGELOG.md 第一版**（列前 6 个提交里用户可见的变化）+ `v0.1` tag + release notes。
 
 ## 资源标识也算隐私
