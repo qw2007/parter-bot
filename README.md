@@ -168,3 +168,19 @@ pipx install pre-commit && pre-commit install
 为什么不是"建仓时脱过一遍就行了"：脱敏脚本是一次性的，而**之后每次补文档都可能再带进来**——
 本仓就发生过两次（README 的 NapCat 日志样例、`group-tool-audit.sh` 的格式示例），
 所以要有能随时跑的那条命令，而不是相信记忆。
+
+## v0.1 之前（硬绑定，别让"下次再说"变成本意）
+
+- [ ] **历史清洗**：`git log --all -S` 逐值查，当前工作清单是
+      `1000100011`（3 个提交）、`2000100010`（2 个提交），其余值 0。
+      注意 `git filter-repo` 会删掉 `origin`（安全设计），推之前要重新 `git remote add`；
+      而 VPS 上的 deploy key 是只读的，路径只能是「服务器 `git bundle create` → 拿回有写权限的机器 → force-push 两个远端」。
+- [ ] **三条一起验收**：全新 `--no-local` 克隆后 **tip 干净** + `git log --all -S'<真实值>'` 为空 + 冒烟 `PASS 897`。
+      只验第一条会漏掉「历史里还在、只是当前版本删了」——那正是现在的状态。
+- [ ] **CHANGELOG.md 第一版**（列前 6 个提交里用户可见的变化）+ `v0.1` tag + release notes。
+
+## 资源标识也算隐私
+
+bucket 名、对象存储前缀、备份机器名、域名，和号码一样属于「定向信息」：
+风险低于凭据，但足够让人对上号。所以它们也进 `.pii-hard.local`，
+`.pii-hard.example` 里给了写法（`oss://<你的bucket>`）。
