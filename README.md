@@ -171,8 +171,9 @@ pipx install pre-commit && pre-commit install
 
 ## v0.1 之前（硬绑定，别让"下次再说"变成本意）
 
-- [ ] **历史清洗**：`git log --all -S` 逐值查，当前工作清单是
-      `1000100011`（3 个提交）、`2000100010`（2 个提交），其余值 0。
+- [ ] **历史清洗**：`git log --all -S'<真实值>'` 逐值查（值从 `.pii-hard.local` 取，
+      **不要写进这个文件**——写了扫描器会当场把你拦住，这条清单本身就是这么被拦出来的）。
+      当前工作清单：主号 3 个提交、旧群号 2 个提交，其余值 0。
       注意 `git filter-repo` 会删掉 `origin`（安全设计），推之前要重新 `git remote add`；
       而 VPS 上的 deploy key 是只读的，路径只能是「服务器 `git bundle create` → 拿回有写权限的机器 → force-push 两个远端」。
 - [ ] **三条一起验收**：全新 `--no-local` 克隆后 **tip 干净** + `git log --all -S'<真实值>'` 为空 + 冒烟 `PASS 897`。
