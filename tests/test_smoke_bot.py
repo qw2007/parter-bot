@@ -3966,4 +3966,87 @@ try:
 finally:
     _brain_mod.balance = _old_balance
 
+print("== 余额告警与阈值开关 ==")
+
+from app.bot import bot_panel as _panel  # noqa: E402
+
+# 阈值是「页面能改」的开关：清单里有它，且 deepseek 组件真的走那个取值口。
+_sw = {row["key"]: row for row in _panel.SWITCHES}
+check("BOT_BALANCE_MIN_CNY" in _sw and _sw["BOT_BALANCE_MIN_CNY"]["default"] == "10",
+      "余额阈值要进 /bot 的开关表：改它得能在页面上做，不能只靠 .env")
+check(not _sw["BOT_BALANCE_MIN_CNY"]["restart"],
+      "余额阈值改完不用重启（它每次读一次缓存 60 秒的值）")
+
+_hsrc = (_R / "app" / "bot" / "health.py").read_text(encoding="utf-8")
+check("def floor_cny" in _hsrc and 'bot_panel._value("BOT_BALANCE_MIN_CNY"' in _hsrc,
+      "阈值要走 _value（库→env→出厂）：否则页面上的「存」看起来生效、实际只有重启才动")
+
+check(
+    "floor <= 0" in _hsrc,
+    "阈值填 0 要能整条关掉（有钱没钱是运维自己盯的事）",
+)
+
+# 余额告警：低于阈值发一条、同一天只发一条、真发失败要把占座还回去。
+_watch = _il.import_module("app.bot.balance_watch")
+check(_watch.KIND == "bot.balance.low", "告警类型固定成 bot.balance.low（bus 只放行 bot./group./whitelist. 前缀）")
+
+
+_old_health_deepseek = _health.deepseek
+_old_floor = _health.floor_cny
+_old_send = _watch.bot_onebot.send
+_sent_alert = []
+try:
+    _health.deepseek = lambda: {"ok": False, "detail": "余额 3.2 CNY，低于阈值 10"}
+    _health.floor_cny = lambda now=None: 10.0
+    _watch.bot_onebot.send = lambda *a, **k: _sent_alert.append(a)
+
+    _claims = {"calls": 0}
+
+
+    def _first(key, ttl):
+        _claims["calls"] += 1
+        return _claims["calls"] == 1
+
+
+    _got = _watch.maybe_alert(claim=_first)
+    check(_got["alerted"] and len(_sent_alert) == 1,
+           "余额低于阈值要真发一条（/health 变红只有打开页面的人看得到）")
+    _again = _watch.maybe_alert(claim=_first)
+    check(not _again["alerted"] and len(_sent_alert) == 1,
+           "同一天只发一条（监控线程每轮都扫，不能刷屏）")
+    check("今天已经叫过了" in _again["detail"], "重复那次要说清是去重挡住的，不是没查")
+
+    _health.deepseek = lambda: {"ok": True, "detail": "余额 32.9 CNY（阈值 10.0）"}
+    _ok = _watch.maybe_alert(claim=_first)
+    check(not _ok["alerted"], "余额够的时候一条都不发")
+
+    _health.deepseek = lambda: {"ok": False, "detail": "余额 3.2 CNY，低于阈值 10"}
+    _health.floor_cny = lambda now=None: 0.0
+    _off = _watch.maybe_alert(claim=_first)
+    check(not _off["alerted"] and "关着" in _off["detail"],
+           "阈值 0 = 这条通道整个关掉（不报红、不发）")
+
+    _health.floor_cny = lambda now=None: 10.0
+
+
+    def _boom(key, ttl):
+        raise RuntimeError("redis down")
+
+
+    _nos = _watch.maybe_alert(claim=_boom)
+    check(not _nos["alerted"] and _nos["ok"] is False,
+           "占不了座就别发：宁可漏一条，也不要在 Redis 抖动时刷屏")
+
+    _watch.bot_onebot.send = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("napcat 挂了"))
+    _claims["calls"] = 0
+    _fail = _watch.maybe_alert(claim=_first)
+    check(not _fail["alerted"] and not _fail["ok"], "发不出去要报失败，不能装着发过了")
+finally:
+    _health.deepseek = _old_health_deepseek
+    _health.floor_cny = _old_floor
+    _watch.bot_onebot.send = _old_send
+
+_psrc = (_R / "app" / "bot" / "proactive.py").read_text(encoding="utf-8")
+check("balance_watch.maybe_alert()" in _psrc and '"balance": balance' in _psrc,
+      "tick 每轮要带一次余额兜底（占座按天，代价接近于零）")
 finish("（bot 那一半）")

@@ -133,6 +133,43 @@ def stt() -> dict:
     return {"ok": ok, "detail": "在（模型%s）" % ("已加载" if data.get("loaded") else "未加载")}
 
 
+#: 阈值的缓存：`_value` 会走一次 `/v1/bot/settings`，而 `/health` 每 30 秒被拉一次。
+_FLOOR: dict[str, float] = {"at": float("-inf"), "value": 10.0}
+_FLOOR_TTL = 60.0
+
+
+def floor_cny(now: float | None = None) -> float:
+    """余额底线（元）：`/bot` 页面的开关优先（库 → env → 出厂 10）。
+
+    为什么不在进程启动时把环境变量读一次就完：页面上的「存」会让人觉得当场生效，
+    而那样的实现只有重启才动。这里读一次缓存 60 秒——`/health` 被轮询也不至于
+    每次多一条 HTTP。
+
+    **0 或负数 = 关掉余额这条线**（不报红、不告警）：有钱没钱是运维自己盯的事。
+    """
+    at = time.monotonic() if now is None else now
+    if at - _FLOOR["at"] < _FLOOR_TTL:
+        return _FLOOR["value"]
+
+    raw = (os.environ.get("BOT_BALANCE_MIN_CNY") or "10").strip()
+    try:
+        from . import bot_panel
+
+        value, _source = bot_panel._value("BOT_BALANCE_MIN_CNY", raw)
+        raw = (value or raw).strip()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("读 BOT_BALANCE_MIN_CNY 失败，按 env/出厂走：%s: %s",
+                    type(exc).__name__, exc)
+
+    try:
+        floor = float(raw)
+    except ValueError:
+        floor = 10.0
+    _FLOOR["at"] = at
+    _FLOOR["value"] = floor
+    return floor
+
+
 def deepseek() -> dict:
     """她的脑子还有没有钱（DeepSeek 余额）。
 
@@ -152,12 +189,11 @@ def deepseek() -> dict:
         return {"ok": False, "detail": "DeepSeek 查不动：%s" % (data.get("detail") or "未知原因")}
     total = float(data.get("total") or 0.0)
     currency = data.get("currency") or "CNY"
-    try:
-        floor = float(os.environ.get("BOT_BALANCE_MIN_CNY") or "10")
-    except ValueError:
-        floor = 10.0
+    floor = floor_cny()
     if not data.get("available", True):
         return {"ok": False, "detail": "账户不可用（余额 %s %s）" % (total, currency)}
+    if floor <= 0:
+        return {"ok": True, "detail": "余额 %s %s（余额告警关着）" % (total, currency)}
     if total < floor:
         return {"ok": False, "detail": "余额 %s %s，低于阈值 %s，快没钱说话了" % (total, currency, floor)}
     return {"ok": True, "detail": "余额 %s %s（阈值 %s）" % (total, currency, floor)}
