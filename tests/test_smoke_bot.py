@@ -3934,4 +3934,36 @@ except Exception:  # noqa: BLE001
 
 
 
+
+print("== 余额底线（deepseek 组件）==")
+_srv = (R / "app" / "bot" / "serve.py").read_text(encoding="utf-8")
+_hl = (R / "app" / "bot" / "health.py").read_text(encoding="utf-8")
+_brain_srv = (R / "brain" / "server.mjs").read_text(encoding="utf-8")
+check('("deepseek", health.deepseek)' in _srv, "bot 的 /health 要报 deepseek：钱没了和模型挂了长得一样，不单列就发现不了")
+check("def deepseek" in _hl and "BOT_BALANCE_MIN_CNY" in _hl, "deepseek 探针要自己带阈值（BOT_BALANCE_MIN_CNY）")
+check("'/balance'" in _brain_srv or '"/balance"' in _brain_srv, "余额由 brain 代问：厂商 key 只在 brain 容器里")
+
+from app.bot import brain as _brain_mod
+from app.bot import health as _health
+
+_old_balance = _brain_mod.balance
+try:
+    _brain_mod.balance = lambda: {"ok": True, "available": True, "currency": "CNY", "total": 33.25}
+    _rich = _health.deepseek()
+    check(_rich["ok"] and "33.25" in _rich["detail"], "余额够的时候 deepseek 组件是 ok，并把数字给人看")
+
+    _brain_mod.balance = lambda: {"ok": True, "available": True, "currency": "CNY", "total": 3.0}
+    _poor = _health.deepseek()
+    check(not _poor["ok"] and "低于阈值" in _poor["detail"], "余额低于阈值要红（否则等用户发现「她答不上来」就晚了）")
+
+    _brain_mod.balance = lambda: {}
+    _down = _health.deepseek()
+    check(_down["ok"] and "brain 没通" in _down["detail"], "brain 没通时这一条不重复报红（那是 brain 组件的红）")
+
+    _brain_mod.balance = lambda: {"ok": False, "detail": "HTTP 401"}
+    _bad = _health.deepseek()
+    check(not _bad["ok"] and "401" in _bad["detail"], "key 失效要红：那是真的没钱说话了")
+finally:
+    _brain_mod.balance = _old_balance
+
 finish("（bot 那一半）")
