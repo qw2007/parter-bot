@@ -390,6 +390,15 @@ def tick() -> dict:
         detail = got.get("detail", detail)
         break  # 静音 / 免打扰 / 到上限：这一轮一条都别再说
 
+    # 第三档：余额兜底。它不算「主动开口」，所以不占免打扰与条数额度——
+    # 被「夜里别吵」挡掉的运维告警等于没有。按天去重，一整天最多一条。
+    try:
+        from . import balance_watch
+
+        balance = balance_watch.maybe_alert()
+    except Exception as exc:  # noqa: BLE001
+        balance = {"ok": False, "detail": f"{type(exc).__name__}: {exc}"}
+
     return {
         "ok": True,
         "seen": len(fresh),
@@ -397,6 +406,7 @@ def tick() -> dict:
         "detail": detail,
         "promises": len(due_rows),
         "promised": promised,
+        "balance": balance,
     }
 
 

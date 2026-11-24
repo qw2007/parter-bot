@@ -63,6 +63,8 @@ SWITCHES: tuple[dict[str, Any], ...] = (
     {"key": "BOT_POKE_MAX", "default": "5", "restart": False, "note": "连戳几下之后回「不理你了」"},
     {"key": "BOT_POKE_WINDOW_SECONDS", "default": "120", "restart": False, "note": "连戳计数的窗口"},
     {"key": "BOT_VOICE_MAX_CHARS", "default": "25", "restart": False, "note": "超过多少字就不发语音"},
+    {"key": "BOT_BALANCE_MIN_CNY", "default": "10", "restart": False,
+     "note": "DeepSeek 余额低于多少元就报红并单独告警（0=不管余额）"},
     {"key": "BOT_PROACTIVE_DAILY", "default": "", "restart": False,
      "note": "每天主动开口上限；留空=用她包里那个数（目前 6）"},
     {"key": "BOT_TASK_DAILY", "default": "5", "restart": False, "note": "每人每天能建几个任务"},
@@ -438,7 +440,17 @@ def api_switch(body: SwitchIn, request: Request) -> dict[str, Any]:
     actor = _actor_of(request, body.actor)
     value = _clean_switch(body.key, body.value)
     before, _src = _value(body.key, "")
-    _set_setting(body.key, value, actor)
+    try:
+        _set_setting(body.key, value, actor)
+    except Exception as exc:  # noqa: BLE001
+        # 主系统会按它自己的可写名单拒收（名单在 app/api_v1.py 的 `_bot_switch_keys()`）。
+        # 那种拒绝是「这个键还没登记」，不是「服务挂了」——把原话回给页面，
+        # 别让一次白名单没同步表现成 500。
+        from . import api_client
+
+        if isinstance(exc, api_client.ApiError):
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+        raise
     try:
         bus.publish("bot.switch", key=body.key, before=before, after=value, actor=actor)
     except Exception:  # noqa: BLE001 — 记账失败不回滚开关
