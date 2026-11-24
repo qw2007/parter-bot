@@ -171,12 +171,14 @@ pipx install pre-commit && pre-commit install
 
 ## v0.1 之前（硬绑定，别让"下次再说"变成本意）
 
-- [ ] **历史清洗**：`git log --all -S'<真实值>'` 逐值查（值从 `.pii-hard.local` 取，
-      **不要写进这个文件**——写了扫描器会当场把你拦住，这条清单本身就是这么被拦出来的）。
-      当前工作清单：主号 3 个提交、旧群号 2 个提交，其余值 0。
-      注意 `git filter-repo` 会删掉 `origin`（安全设计），推之前要重新 `git remote add`；
-      而 VPS 上的 deploy key 是只读的，路径只能是「服务器 `git bundle create` → 拿回有写权限的机器 → force-push 两个远端」。
-- [ ] **三条一起验收**：全新 `--no-local` 克隆后 **tip 干净** + `git log --all -S'<真实值>'` 为空 + 冒烟 `PASS 897`。
+- [ ] **历史清洗**：`sh scripts/history-scan.sh` 逐条查（它只认 `.pii-hard.local` 里的
+      **纯字面**条目；带反斜杠的是正则，`-S` 会失配，查出来的 0 是假绿）。
+      当前读数：命中 3 条（备份名前缀 2 个提交、主号 5 个、旧群号 4 个），
+      `--head` 为 0 —— 说明「tip 干净、历史还脏」。
+- [ ] **洗完还要 gc**，否则对象仍在：裸库 `git reflog expire --expire=now --all && git gc --prune=now`，
+      VPS 上的 clone 同样跑一遍（`--aggressive` 更彻底），验收通过后再删回滚用的 bundle。
+      判据：拿洗之前的某个旧哈希 `git cat-file -t <旧哈希>` 必须报 `Not a valid object name`。
+- [ ] **三条一起验收**：全新 `--no-local` 克隆后 tip 干净 + `history-scan.sh` 为 0 + 冒烟 `PASS 897`。
       只验第一条会漏掉「历史里还在、只是当前版本删了」——那正是现在的状态。
 - [ ] **CHANGELOG.md 第一版**（列前 6 个提交里用户可见的变化）+ `v0.1` tag + release notes。
 
