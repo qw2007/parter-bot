@@ -5,7 +5,7 @@ repos:
     hooks:
       - id: pii-scan
         name: 隐私与密钥扫描（形状 + 占位白名单）
-        entry: sh scripts/pii-scan.sh
+        entry: sh scripts/pii-scan.sh --strict
         language: system
         pass_filenames: false
         always_run: true

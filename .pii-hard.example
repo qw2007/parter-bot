@@ -1,5 +1,7 @@
 # 真实值（示例）：复制成 .pii-hard.local 再填你自己的。
 # 一行一个 grep -E 正则；这个文件被 .gitignore 排除，永不入库。
 example\.com
+# 资源标识也算：bucket、对象存储前缀、备份机器名
+oss://example-bucket
 198\.51\.100\.1
 @qq\.com
