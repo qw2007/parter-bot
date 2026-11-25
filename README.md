@@ -170,6 +170,15 @@ docker compose -f docker-compose.bot.yml --env-file /root/work-as-team/.env \
    依赖的体积，瘦身省下的是「不该进层的东西」，不是 GB。清单漂移由冒烟兜住：
    少 COPY 一项，读它的断言当场 `FileNotFoundError`。
 
+## 依赖：意图与实录
+
+- `requirements.txt` 是**意图**（带 `>=`），`Dockerfile.bot` 按它装。
+- `requirements.lock.txt` 是**实录**——从建好的镜像里 `pip freeze` 出来，**95 个包**。
+  它不是构建输入；作用是复现（`pip install -r requirements.lock.txt`）与 CI 比对。
+- `bash scripts/lock-requirements.sh` 刷新实录；`bash scripts/check-lock.sh` 比对
+  「锁文件对不对得上镜像」——CI 里跑这条，改了依赖没刷新就红。**别手改锁文件。**
+
+
 ## 脱敏
 
 本仓是**从主仓抽出来的副本**，里面的 QQ 号、群号、域名与历史 IP 已换成占位
@@ -236,7 +245,9 @@ GitHub 侧只能做到「旧哈希从 ref 上消失、`fetch <旧哈希>` 取不
       判据（旧哈希 `cat-file -t` 报 `Not a valid object name`）已验。
 - [x] **三条一起验收**：`--no-local` 克隆 tip 干净 + `history-scan.sh` 为 0 + 冒烟 `PASS 897`，三条都过。
 - [ ] **删回滚 bundle**（`bot-pre-filter*.bundle`）——留到最后一步，别提前。
-- [ ] **CHANGELOG.md 第一版**（列前 6 个提交里用户可见的变化）+ `v0.1` tag + release notes。
+- [x] **CHANGELOG.md 第一版** + `v0.1.0` tag + release notes：2026-11-25 做完（见 `CHANGELOG.md`）。
+- [x] **依赖实录**：`requirements.lock.txt`（95 个包）+ `scripts/lock-requirements.sh` / `scripts/check-lock.sh`，
+      CI 里比一次——锁文件只会悄悄过期，没人比它就一直错着。
 
 ## 资源标识也算隐私
 

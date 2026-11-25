@@ -1,4 +1,4 @@
-# bot 仓的 CI：只有一件事——把镜像真打出来，在里面跑那一半冒烟（897 条）。
+# bot 仓的 CI：只有一件事——把镜像真打出来，在里面跑那一半冒烟（917 条）。
 #
 # 为什么必须「在镜像里跑」而不是在 runner 上直接 `python tests/test_smoke_bot.py`：
 # 一半的断言读的是**镜像里的文件**（`docker-compose.bot.yml`、`Dockerfile.bot`、
@@ -40,7 +40,12 @@ jobs:
       - name: 起 redis-bot（冒烟要真 Redis：去重、限速、口令闸都在里面）
         run: docker compose -f docker-compose.bot.yml up -d redis-bot
 
-      - name: 冒烟（在镜像里跑，897 条）
+      - name: 依赖实录要对得上镜像（改了依赖没刷新锁文件，这里红）
+        run: |
+          set -euo pipefail
+          bash scripts/check-lock.sh
+
+      - name: 冒烟（在镜像里跑，917 条）
         run: |
           docker compose -f docker-compose.bot.yml \
             run --rm -T --no-deps bot python tests/test_smoke_bot.py
