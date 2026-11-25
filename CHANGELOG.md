@@ -1,0 +1,55 @@
+# 变更记录
+
+只记**用户能感知的变化**与**会让人踩第二次的坑**。内部重构不写。
+
+格式按 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号按语义化版本。
+
+## [0.1.0] - 2026-11-25
+
+第一个可以单独部署的版本：它自己就是一个 QQ 聊天机器人（QQ 收发 + 大脑 + 记忆 + 语音 + 面板），
+**不读面板的数据库**，与面板之间只有 `HTTP /v1` 一张契约。
+
+### 新增
+
+- 独立仓库：从主仓 `work-as-team` 抽出 bot 这一半（orphan 首提交，无历史）。
+- 部署自成一组：`docker-compose.bot.yml` 六个服务（`bot` / `brain` / `napcat` / `stt` / `gsv` / `redis-bot`），
+  五个命名卷与默认网络按 `external` 接进来，可整组起停。
+- 独立冒烟：`tests/test_smoke_bot.py`（**917 条**），全部只断言本仓能力；在**镜像里**跑，而不是在工作树里跑。
+- 独立 CI：`.github/workflows/ci.yml` —— 造网络与卷 → `config -q` → `build` → 起 `redis-bot` → 跑冒烟。
+- 记忆备份：`scripts/backup-memory.sh`（tar `brain/{memory,persona}` 到 `/root/backups`，留 30 份，
+  两条自检），配 cron 示例。
+- 余额观测：`/health` 的 `deepseek` 组件（阈值 `BOT_BALANCE_MIN_CNY`，默认 10 元）+ 余额不足时
+  单独发一条 QQ 告警（`app/bot/balance_watch.py`，按天去重，**不占**她「主动开口」的额度）。
+- 面板留一道窄口 `POST /api/bot/say`：只发不收，收件人固定是白名单第一个，给面板的告警用。
+- 观测脚本随仓：`scripts/{observe,timing-summary,group-tool-audit,sticker-stats,promise-stats}.sh`，
+  brain 位置可解析（本仓 `brain/` 或同级的 `parter-bot/brain/`）。
+
+### 变更
+
+- 镜像从 `COPY . .` 收成逐项 `COPY`；`docs/` 与 `README.md` 挡在构建上下文之外。
+  体积仍是 1.2 GB——那是 `funasr`/`torch` 的体重，瘦身省的是「不该进层的东西」。
+- 大脑挂掉不再偷偷换成面板的单轮接口：直接一句失败话术（fail-closed），
+  免得人格、额度、记账三者不可追溯。
+- `POST /api/bot/switch` 遇到「主系统可写名单里没有这个键」时回 **400 + 原话**，
+  不再表现成 500。
+
+### 安全
+
+- 建仓时统一脱敏：两个 QQ 小号 / 主号、两个群号、面板域名、五个历史 IP 全部换占位
+  （`1000100010` 一类，IP 用 RFC 5737 文档段）。
+- `scripts/pii-scan.sh`：形状判据扫描（不依赖具体值清单），真实值只存 `.pii-hard.local`（不入库）；
+  `--strict` 给 CI 用；`scripts/pii-scan-selftest.sh` 注入必须红、还原必须绿。
+- `scripts/history-scan.sh`：逐条查全历史（`git log --all -S`），不再按「类」数正则。
+- 历史用 `git filter-repo` 洗了两轮（值形态 + 转义形态），25 → 24 个提交，回滚点两个 bundle。
+- `LICENSE` = MIT；`.pre-commit-config.yaml` 跑 `pii-scan.sh --strict`。
+
+### 修复（都是真机上才会现形的）
+
+- 备份自检 `tar tzf | grep -q` 在 `set -o pipefail` 下会因 SIGPIPE（141）误报「内容可疑」→ 先取列表再判断。
+- `scripts/qr-url.sh` 写死容器名 `work-as-team-napcat-1` → 改成按 compose 服务名找（切组后容器改叫 `wat-bot-napcat-1`）。
+- `brain` 镜像缺 `vendor/crop-zoom-src.tar.gz` 会直接构建失败（`.gitignore` 早就留了例外，文件没跟着来）。
+- 观测脚本写死 `$REPO/brain`：记忆搬家后读数会**静默冻在迁移那一刻**，改成三档解析。
+
+### 已知缺口
+
+见 `README.md` 的「还没做完的」：`/v1/templates`、`/v1/docs`、跨进程事件总线。
