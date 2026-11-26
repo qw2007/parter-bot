@@ -33,6 +33,10 @@ COPY scripts ./scripts
 COPY tests ./tests
 COPY docker-compose.bot.yml Dockerfile.bot ./
 COPY .env.bot.example ./
+# 观测窗起点是入库文件（`scripts/observe.sh` 读它算窗口），点号开头不会被上面的
+# 目录 COPY 带上——2026-11-26 漏了这一行，冒烟在容器里报
+# `FileNotFoundError: /srv/.observe-window`。点号开头的入库文件都要单独列。
+COPY .observe-window ./
 
 USER app
 EXPOSE 8010
