@@ -4049,4 +4049,91 @@ finally:
 _psrc = (_R / "app" / "bot" / "proactive.py").read_text(encoding="utf-8")
 check("balance_watch.maybe_alert()" in _psrc and '"balance": balance' in _psrc,
       "tick 每轮要带一次余额兜底（占座按天，代价接近于零）")
+print("== 文档缓存（/v1/docs → /docs） ==")
+
+# 拆仓之后面板的 docs 不再跟着本仓走，改为从 `/v1/docs` 拉一份到本地，
+# 再只读挂给 brain 当 `/docs`。这一节钉住三件：模块在、行为对、挂载换了。
+from pathlib import Path as _P
+from app.bot import docs_cache as _dc
+
+_dc_src = (_R / "app" / "bot" / "docs_cache.py").read_text(encoding="utf-8")
+check(_dc_src != "", "文档缓存模块在（app/bot/docs_cache.py）")
+for _name in ("def sync(", "def state(", "def _safe(", "def start("):
+    check(_name in _dc_src, "docs_cache 里有 " + _name.strip("("))
+
+check(_dc._safe("handoff.md"), "普通文件名通过")
+check(_dc._safe("CHANGELOG.md"), "大写文件名通过")
+check(not _dc._safe("../app/main.py"), "带 .. 的拒绝")
+check(not _dc._safe("a/b.md"), "带子目录的拒绝")
+check(not _dc._safe("/etc/passwd.md"), "绝对路径拒绝")
+check(not _dc._safe("notes.txt"), "非 .md 拒绝")
+
+import hashlib as _hl
+import json as _json
+import shutil as _shm
+import tempfile as _tf
+
+_tmpdir = _tf.mkdtemp(prefix="smoke-docs-")
+_old_dest = _dc.DEST
+_dc.DEST = _P(_tmpdir)
+_body_one = b"# handoff\n\nfirst\n"
+_body_two = b"# notes\n\nsecond\n"
+_listing = {
+    "items": [],
+    "files": [
+        {"name": "handoff.md", "sha256": _hl.sha256(_body_one).hexdigest()},
+        {"name": "notes.md", "sha256": _hl.sha256(_body_two).hexdigest()},
+    ],
+}
+_calls: list[str] = []
+_replies = {"handoff.md": _body_one, "notes.md": _body_two}
+_old_raw = _dc.api_client.get_raw
+
+
+def _fake_raw(path, timeout=None):
+    _calls.append(path)
+    if path == "/v1/docs":
+        return _json.dumps(_listing).encode()
+    return _replies[path.rsplit("/", 1)[-1]]
+
+
+_dc.api_client.get_raw = _fake_raw
+try:
+    first = _dc.sync()
+    check(first["files"] == 2 and first["fetched"] == 2, "第一次把两份都取下来")
+    check((_P(_tmpdir) / "handoff.md").read_bytes() == _body_one, "落盘内容与正文一致")
+    check(first["error"] == "", "第一次没有错误")
+
+    _calls.clear()
+    second = _dc.sync()
+    check(second["fetched"] == 0 and second["skipped"] == 2, "第二次全按 sha256 跳过")
+    check(_calls == ["/v1/docs"], "第二次只问了清单，没重取正文")
+
+    _listing["files"] = [_listing["files"][0]]
+    third = _dc.sync()
+    check(third["removed"] == 1 and not (_P(_tmpdir) / "notes.md").exists(), "面板删掉的文件本地也删")
+
+    def _boom(path, timeout=None):
+        raise _dc.api_client.ApiError(0, "连不上")
+
+    _dc.api_client.get_raw = _boom
+    fourth = _dc.sync()
+    check(fourth["error"] != "" and (_P(_tmpdir) / "handoff.md").exists(), "清单拿不到时保留上一份")
+
+    _st = _dc.state()
+    check("本地 1 份" in _st["detail"], "state() 报本地份数（实际：" + _st["detail"] + "）")
+    check(_st["ok"] is False and _st["detail"].count("上次错") == 1, "上次同步失败时 state() 要报红并带原因")
+finally:
+    _dc.api_client.get_raw = _old_raw
+    _dc.DEST = _old_dest
+    _shm.rmtree(_tmpdir, ignore_errors=True)
+
+_compose = (_R / "docker-compose.bot.yml").read_text(encoding="utf-8")
+_serve = (_R / "app" / "bot" / "serve.py").read_text(encoding="utf-8")
+check("./docs-cache:/srv/docs-cache" in _compose, "bot 服务挂可写的 docs-cache")
+check("./docs-cache:/docs:ro" in _compose, "brain 的 /docs 指向缓存（只读）")
+check("./docs:/docs:ro" not in _compose, "不再把本仓 docs 挂成 /docs")
+check('("docs", docs_cache.state)' in _serve, "/health 里有 docs 组件")
+check("docs_cache.start()" in _serve, "启动时拉起后台同步")
+
 finish("（bot 那一半）")

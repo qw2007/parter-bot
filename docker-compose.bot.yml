@@ -97,6 +97,8 @@ services:
       # config 要可写：二级口令词表、表情清单都在这里。
       # 只给它自己那份：面板的 gates/litellm/tiers 与它无关，别一起挂进去。
       - ./config/bot:/srv/config/bot:ro
+      # 面板 docs 的本地副本（docs_cache 从 /v1/docs 拉）。这一份同时给 brain 当 /docs 只读用。
+      - ./docs-cache:/srv/docs-cache
       # `/backup` 要能回答「最近一份是哪个」；与 app 同一份只读挂载。
       - ${BACKUP_HOST_DIR:-/root/backups}:/srv/backups:ro
     mem_limit: 384m
@@ -159,10 +161,10 @@ services:
       - ./brain:/brain:ro
       - ./brain/memory:/brain/memory
       - ./brain/inbox:/brain/inbox
-      # 仓库文档只读挂进 /docs。**拆仓的最后一个跨仓挂载**：等面板提供
-      # `GET /v1/docs` / `GET /v1/docs/{name}` 之后，这条要删（见
-      # `docs/split-repo-checklist.md` §7 第 3 条，bot 侧缓存落 brain-home）。
-      - ./docs:/docs:ro
+      # 面板文档的**本地副本**（bot 服务里的 docs_cache 从 /v1/docs 拉的）。
+      # 2026-11-26 面板交付 /v1/docs 之后，这条不再是跨仓依赖：
+      # 本仓的 `docs/` 只剩自己的两三份说明，不再冒充面板文档。
+      - ./docs-cache:/docs:ro
       # 人格包源码（阶段 2：从插件仓库搬进 packages/persona）。
       - ./packages:/packages:ro
       - brain-home:/home/omo/.dsh

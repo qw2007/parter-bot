@@ -136,6 +136,32 @@ def post(path: str, body: dict, *, idempotent: bool = False) -> dict:
     return request("POST", path, body=body, idempotent=idempotent)
 
 
+def get_raw(path: str, timeout: float | None = None) -> bytes:
+    """取**原始字节**（不解析 JSON）。给 `/v1/docs/{name}` 那种返回 markdown 的端点用。
+
+    只在 401/403 时换下一把令牌，其它错误直接抛——理由和 `_attempt()` 一样。
+    """
+    url = base() + path
+    tokens = _tokens() or [""]
+    last = ApiError(0, "没发出请求")
+    for index, token in enumerate(tokens):
+        req = urllib.request.Request(url, method="GET")
+        if token:
+            req.add_header("Authorization", "Bearer " + token)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout or TIMEOUT) as resp:
+                return resp.read()
+        except urllib.error.HTTPError as exc:
+            err = ApiError(exc.code, _detail(exc.read(), exc.code))
+            if exc.code in (401, 403) and index + 1 < len(tokens):
+                last = err
+                continue
+            raise err from None
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise ApiError(0, f"{type(exc).__name__}: {exc}") from None
+    raise last
+
+
 
 # —— 已有端点的小包装（只包 bot 真会用的那几个） -------------------------------------
 
