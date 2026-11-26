@@ -236,7 +236,11 @@ pipx install pre-commit && pre-commit install
 同一件事有「值形态」和「正则形态」两种写法，只扫一种等于只扫了一半。第二轮补上转义形态与兜底才归零。
 
 回滚点是两个 bundle（`bot-pre-filter.bundle`、`bot-pre-filter-backup.bundle`，各 694890 B，
-`git bundle verify` → `The bundle records a complete history`）。**验收全过之后再删**，这是现在还唯一能取到旧值的东西。
+`git bundle verify` → `The bundle records a complete history`）。
+
+**2026-11-26 已删**（用户决定）：验收全过、tag 打过、双远端与 VPS 三处一致之后才动的手。
+删之前它是唯一能回到洗历史前状态的东西；删之后旧值就真的只存在于别人的记忆里——所以这条
+写在清单里而不是藏在某次提交信息里。
 
 GitHub 侧只能做到「旧哈希从 ref 上消失、`fetch <旧哈希>` 取不到」；服务端对象何时真正回收不由我们决定。
 
@@ -246,7 +250,7 @@ GitHub 侧只能做到「旧哈希从 ref 上消失、`fetch <旧哈希>` 取不
 - [x] **洗完还要 gc**：裸库 `reflog expire` + `gc --prune=now` 已跑，VPS 上的 clone 也重克隆过。
       判据（旧哈希 `cat-file -t` 报 `Not a valid object name`）已验。
 - [x] **三条一起验收**：`--no-local` 克隆 tip 干净 + `history-scan.sh` 为 0 + 冒烟 `PASS 897`，三条都过。
-- [ ] **删回滚 bundle**（`bot-pre-filter*.bundle`）——留到最后一步，别提前。
+- [x] **删回滚 bundle**（`bot-pre-filter*.bundle`）：2026-11-26 删掉（`v0.1.0` `2541ce5` 之后）。
 - [x] **CHANGELOG.md 第一版** + `v0.1.0` tag + release notes：2026-11-25 做完（见 `CHANGELOG.md`）。
 - [x] **依赖实录**：`requirements.lock.txt`（95 个包）+ `scripts/lock-requirements.sh` / `scripts/check-lock.sh`，
       CI 里比一次——锁文件只会悄悄过期，没人比它就一直错着。
