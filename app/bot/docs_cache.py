@@ -105,6 +105,9 @@ def sync(force: bool = False) -> dict:
             try:
                 body = api_client.get_raw(f"/v1/docs/{name}", timeout=30)
             except Exception as exc:
+                # 取正文失败也要进 STATS：只写日志的话，`/health` 会说「同步过了、0 份」，
+                # 而这正是最难查的形态——面板好好的、她查不到文档。
+                problems.append(f"取 {name} 失败：{exc}")
                 log.warning("文档同步：取 %s 失败（%s），这份保留旧的", name, exc)
                 continue
             if not body:
@@ -122,6 +125,9 @@ def sync(force: bool = False) -> dict:
                 log.warning("文档同步：写 %s 失败（%s）", name, exc)
                 continue
             fetched += 1
+
+        if not keep:
+            problems.append("清单里没有一个可用的文件名")
 
         removed = 0
         for old in DEST.glob("*.md"):
