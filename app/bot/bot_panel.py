@@ -108,10 +108,15 @@ def enabled() -> bool:
 
 
 def _value(key: str, default: str) -> tuple[str, str]:
-    """(值, 来源)，来源只有三种：`db` / `env` / `default`，页面要能看出来。"""
-    remote = _settings_via_v1()
-    if key in remote:
-        return remote[key]
+    """(值, 来源)，来源只有三种：`db` / `env` / `default`，页面要能看出来。
+
+    远端给了**空值**时不能当"这一格就是空"——面板把「库里有行但值是空」也照实回空字符串，
+    这时真正生效的是 env 或这边的出厂值。第一版直接 `return remote[key]`，结果清空过一次
+    的开关在页面上显示成空输入框，而代码里跑的是 10（2026-11-26 实测）。
+    """
+    remote = _settings_via_v1().get(key)
+    if remote and (remote[0] or "").strip():
+        return remote
     env = (os.environ.get(key) or "").strip()
     if env:
         return env, "env"
@@ -156,13 +161,16 @@ def _settings_via_v1() -> dict[str, tuple[str, str]]:
 
 
 def switches() -> list[dict[str, Any]]:
-    """给页面用的开关清单，逐项带来源。"""
+    """给页面用的开关清单，逐项带来源。
+
+    远端（面板）把「库里有行但值是空」也照实回空字符串——那一格真正生效的是 env 或出厂值，
+    所以空值必须继续往下走，不能让页面显示一个空输入框而代码里跑的是 10。
+    """
     remote = _settings_via_v1()
     out = []
     for item in SWITCHES:
-        if item["key"] in remote:
-            value, source = remote[item["key"]]
-        else:
+        value, source = remote.get(item["key"], ("", ""))
+        if not (value or "").strip():
             value, source = _value(item["key"], item["default"])
         out.append({
             "key": item["key"],
