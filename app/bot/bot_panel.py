@@ -140,14 +140,18 @@ def _settings_via_v1() -> dict[str, tuple[str, str]]:
     except Exception as exc:  # noqa: BLE001
         log.warning("读 /v1/bot/settings 失败：%s: %s", type(exc).__name__, exc)
         return {}
-    mapped = {"库": "db", "env": "env", "默认": "default"}
+    # 面板的 snapshot() 用「库（谁改）/ .env / 默认」，而 bot 开关那批（`BOT_*`）
+    # 是 2026-11-26 才并进同一个快照的；来源词表两边不同，这里一次认全，
+    # 否则「面板上明明是 env」会被标成 default。
+    mapped = {"库": "db", "env": "env", ".env": "env", "默认": "default"}
     out: dict[str, tuple[str, str]] = {}
     for row in items:
         key = str((row or {}).get("key") or "")
         if not key:
             continue
-        out[key] = (str(row.get("value") or ""),
-                    mapped.get(str(row.get("source") or ""), "default"))
+        raw_source = str(row.get("source") or "")
+        source = mapped.get(raw_source) or ("db" if raw_source.startswith("库") else "default")
+        out[key] = (str(row.get("value") or ""), source)
     return out
 
 
