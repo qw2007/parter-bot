@@ -4136,4 +4136,26 @@ check("./docs:/docs:ro" not in _compose, "不再把本仓 docs 挂成 /docs")
 check('("docs", docs_cache.state)' in _serve, "/health 里有 docs 组件")
 check("docs_cache.start()" in _serve, "启动时拉起后台同步")
 
+# ---------------------------------------- 观测窗起点（2026-11-26）
+# 上一窗的起点没写进任何文件，事后只能说「大概那几天」；这一窗把它钉成文件。
+_ob = _R / "scripts" / "observe.sh"
+check(_ob.is_file(), "observe.sh 在")
+_ob_src = _ob.read_text(encoding="utf-8")
+check(".observe-window" in _ob_src, "窗口起点读 .observe-window（入库文件，能查）")
+check("--new" in _ob_src, "有 --new 换窗入口——换窗要写文件，不能只记在脑子里")
+check('SINCE="${WINDOW_HOURS}h"' in _ob_src, "起点窗口把 SINCE 换算成小时（延迟那节按 Nh 取）")
+check('SINCE="$SINCE" bash "$script"' in _ob_src, "子脚本拿到同一个 SINCE，五节窗口才一致")
+check("start_at is not None" in _ob_src and "when < start_at" in _ob_src,
+      "journal 那节比到分钟——起窗当天早些时候的对话不算这一窗")
+check("窗口起点在未来" in _ob_src, "起点在未来要拦下（否则会得到空窗口还以为是 0 条）")
+
+_win = _R / ".observe-window"
+check(_win.is_file(), ".observe-window 在仓里（起窗时间有据可查）")
+_win_lines = [ln.strip() for ln in _win.read_text(encoding="utf-8").splitlines()]
+_win_lines = [ln for ln in _win_lines if ln and not ln.startswith("#")]
+check(len(_win_lines) == 1, "起点文件只有一行有效内容（多行会被当成两窗）")
+check(re.match(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$", _win_lines[0]) is not None,
+      "起点是 ISO 到分钟（2026-11-26T19:55 这种）")
+
+
 finish("（bot 那一半）")
