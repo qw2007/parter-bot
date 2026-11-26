@@ -2,12 +2,21 @@
 # 五个观测项一次打印：延迟分布、语音字数、群工具台账、表情台账、承诺账本。
 #
 # 为什么要有它：这五项的验收都是「等一周数据」，而每一次现拼命令都会漏掉一项
-# 或者换一个窗口。窗口固定在这里（SINCE_DAYS，默认 7 天），五个小节用同一个窗口，
-# 读出来的数才能横向比。只读——不改配置、不写账本、不碰 Redis。
+# 或者换一个窗口。五个小节用同一个窗口，读出来的数才能横向比。只读——不改配置、
+# 不写账本、不碰 Redis。
+#
+# 窗口有两种定法，按下面的顺序取第一个能用的：
+#   1. `.observe-window` 的第一行（ISO 时间，例如 `2026-11-26T20:00`）——「这一窗从
+#      这一刻算起」。它是入库文件，所以「这一窗什么时候开的」有据可查，不靠嘴记；
+#   2. `WINDOW_START=...` 环境变量（临时试算用）；
+#   3. `SINCE_DAYS`（默认 7 天）——滚动窗口，没有「起点」这个概念。
+# 用起点窗口时，延迟那节拿的是**小时级**精度（SINCE=Nh），journal 那两节按行里的
+# 时:分比，所以「起窗当天早些时候的对话」不会被算进来。
 #
 # 用法（宿主上跑，在仓库根目录）：
-#   bash scripts/observe.sh                # 最近 7 天
-#   SINCE_DAYS=30 bash scripts/observe.sh  # 放宽到 30 天
+#   bash scripts/observe.sh                    # 按 .observe-window，没有就最近 7 天
+#   bash scripts/observe.sh --new 2026-11-26T20:00   # 换窗：写进 .observe-window
+#   SINCE_DAYS=30 bash scripts/observe.sh      # 滚动窗口：放宽到 30 天
 #
 # 退出码：0 全部读到了（不代表达标，达标与否看每节末尾那句）；
 #         1 有某项读不了（缺文件/容器没起）——那是有事要查，不是「0 条」。
@@ -23,7 +32,43 @@ elif [ -d "$_BRAIN_PARTER/memory" ]; then BRAIN="$_BRAIN_PARTER"
 else BRAIN="$PWD/brain"; fi
 export BRAIN_MEM="$BRAIN/memory"
 
+WINDOW_FILE="$PWD/.observe-window"
+
+# `--new <ISO>`：换窗。写文件而不是只记在脑子里——下一窗的起点必须能查。
+if [ "${1:-}" = "--new" ]; then
+  if [ -z "${2:-}" ]; then
+    echo "用法：bash scripts/observe.sh --new 2026-11-26T20:00" >&2
+    exit 2
+  fi
+  printf '# 观测窗起点（ISO 本地时间）。改它等于换窗；一行就够，别写代码。\n%s\n' "$2" > "$WINDOW_FILE"
+  echo "已起新窗：$2（写进 $WINDOW_FILE）"
+fi
+
+WINDOW_START="${WINDOW_START:-}"
+if [ -z "$WINDOW_START" ] && [ -f "$WINDOW_FILE" ]; then
+  WINDOW_START="$(grep -v '^[[:space:]]*#' "$WINDOW_FILE" 2>/dev/null | grep -v '^[[:space:]]*$' | head -1 | tr -d '\r')"
+fi
+
 DAYS="${SINCE_DAYS:-7}"
+SINCE="${SINCE:-${DAYS}d}"
+WINDOW_HOURS=""
+if [ -n "$WINDOW_START" ]; then
+  START_EPOCH="$(date -d "$WINDOW_START" +%s 2>/dev/null || true)"
+  if [ -z "$START_EPOCH" ]; then
+    echo "窗口起点读不懂：$WINDOW_START（要 ISO，例如 2026-11-26T20:00）" >&2
+    exit 2
+  fi
+  ELAPSED=$(( $(date +%s) - START_EPOCH ))
+  if [ "$ELAPSED" -lt 0 ]; then
+    echo "窗口起点在未来：$WINDOW_START" >&2
+    exit 2
+  fi
+  WINDOW_HOURS=$(( (ELAPSED + 3599) / 3600 ))
+  [ "$WINDOW_HOURS" -lt 1 ] && WINDOW_HOURS=1
+  DAYS=$(( (WINDOW_HOURS + 23) / 24 ))
+  SINCE="${WINDOW_HOURS}h"
+fi
+export SINCE WINDOW_START
 NOW="$(date '+%Y-%m-%d %H:%M')"
 declare -a NOTES=()
 FAILED=0
@@ -46,7 +91,7 @@ run_child() {
     FAILED=1
     return
   fi
-  if SINCE_DAYS="$DAYS" bash "$script" 2>&1 | sed 's/^/  /'; then
+  if SINCE_DAYS="$DAYS" SINCE="$SINCE" bash "$script" 2>&1 | sed 's/^/  /'; then
     :
   else
     NOTES+=("$title：读失败（退出码 $?）")
@@ -55,7 +100,11 @@ run_child() {
 }
 
 section "观察窗"
-hint "窗口 ${DAYS} 天 · 现在 ${NOW} · 主机 $(hostname)"
+if [ -n "$WINDOW_HOURS" ]; then
+  hint "窗口起点 ${WINDOW_START}（已过 ${WINDOW_HOURS} 小时）· 现在 ${NOW} · 主机 $(hostname)"
+else
+  hint "滚动窗口 ${DAYS} 天 · 现在 ${NOW} · 主机 $(hostname)"
+fi
 hint "五项判据见 docs/target-bot-companion.md §4 与 docs/bot-backlog.md 第 11/16 条"
 
 run_child "① 延迟分布（G4：纯文字 P50≤3.5s / P95≤8s，带图 P95≤8s）" scripts/timing-summary.sh
@@ -79,14 +128,22 @@ if [ -z "$VOICE_MAX" ]; then
   FAILED=1
 else
   hint "当前上限：${VOICE_MAX} 字/条"
-  python3 - "$DAYS" "$VOICE_MAX" <<'PY'
+  python3 - "$DAYS" "$VOICE_MAX" "${WINDOW_START:-}" <<'PY'
 import glob, os, re, sys, datetime
 
 days = int(sys.argv[1])
 limit = int(float(sys.argv[2] or 0))
+start = sys.argv[3].strip() if len(sys.argv) > 3 else ""
+# 有起点就比到分钟（起窗当天早些时候的对话不算这一窗），没有就退回按日期切。
+start_at = None
+if start:
+    try:
+        start_at = datetime.datetime.strptime(start[:16], "%Y-%m-%dT%H:%M")
+    except ValueError:
+        start_at = None
 cutoff = datetime.date.today() - datetime.timedelta(days=days)
 # journal 头：`- 2026/11/15 21:24 [private:…] 用户：… ｜ 妲霏雨：… ｜ 工具：…`
-head = re.compile(r"^- (\d{4})/(\d{1,2})/(\d{1,2}) ")
+head = re.compile(r"^- (\d{4})/(\d{1,2})/(\d{1,2}) (\d{1,2}):(\d{2}) ")
 want = re.compile(r"\[\[\s*(语音|voice)\s*\]\]", re.IGNORECASE)
 sizes, lines, total = [], 0, 0
 for path in sorted(glob.glob(os.path.join(os.environ["BRAIN_MEM"], "journal", "*.md"))):
@@ -97,10 +154,14 @@ for path in sorted(glob.glob(os.path.join(os.environ["BRAIN_MEM"], "journal", "*
         if not m:
             continue
         try:
-            day = datetime.date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+            when = datetime.datetime(int(m.group(1)), int(m.group(2)), int(m.group(3)),
+                                     int(m.group(4)), int(m.group(5)))
         except ValueError:
             continue
-        if day < cutoff:
+        if start_at is not None:
+            if when < start_at:
+                continue
+        elif when.date() < cutoff:
             continue
         total += 1
         if not want.search(line):
@@ -138,7 +199,9 @@ import glob, os, re, sys, datetime
 
 days = int(sys.argv[1])
 cutoff = datetime.date.today() - datetime.timedelta(days=days)
-head = re.compile(r"^- (\d{4})/(\d{1,2})/(\d{1,2}) ")
+head = re.compile(r"^- (\d{4})/(\d{1,2})/(\d{1,2}) (\d{1,2}):(\d{2}) ")
+# 「历史」故意不受窗口起点限制：这一节回答的是「以前到底有没有过」。
+start_at = None
 marks = {"表情卡": re.compile(r"\[\[\s*(图|sticker)\s*:"), "语音": re.compile(r"\[\[\s*(语音|voice)\s*\]\]"),
          "分条": re.compile(r"\[\[\s*分条\s*\]\]"), "承诺工具": re.compile(r"promise\(")}
 hits = {k: [] for k in marks}
