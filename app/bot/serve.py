@@ -30,7 +30,7 @@ import threading
 
 from fastapi import FastAPI
 
-from . import bot_panel, degraded, health, ingress, pages, telegram
+from . import bot_panel, degraded, docs_cache, health, ingress, pages, telegram
 
 #: 入站口要不要开。默认开（跟 app 一致），拆开的容器里显式设 0。
 INGRESS = (os.environ.get("BOT_INGRESS") or "1").strip().lower() not in {"0", "false", "no", "off"}
@@ -92,7 +92,7 @@ def create_app() -> FastAPI:
         """
         probes: dict[str, dict] = {}
         for name, fn in (("napcat", health.napcat), ("bot", health.report),
-                         ("telegram", telegram.state), ("stt", health.stt),
+                         ("telegram", telegram.state), ("docs", docs_cache.state), ("stt", health.stt),
                          ("gsv", health.gsv), ("deepseek", health.deepseek)):
             try:
                 probes[name] = fn()
@@ -117,3 +117,7 @@ app = create_app()
 _STOP = start_tick()
 # Telegram 第二条入口：没配 token 时 `start()` 返回 None，一行线程都不起。
 _TG_STOP = telegram.start()
+
+# 面板仓的 docs 经 /v1/docs 拉一份到本地，给 brain 当 /docs 用（拆仓的最后一个跨仓挂载）。
+_DOCS_STOP = docs_cache.start()
+

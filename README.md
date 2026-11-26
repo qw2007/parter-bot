@@ -155,10 +155,12 @@ docker compose -f docker-compose.bot.yml --env-file /root/work-as-team/.env \
 
 ## 还没做完的（v0 的已知缺口）
 
-1. `/v1/templates` 还不存在。`app/bot/template_catalog.py` 用常量兜底（`default` / `kaggle` / `conflict`），
-   模板预算一律按 `BOT_TASK_DEFAULT_BUDGET`（默认 20）。端点上线后删兜底。
-2. `/v1/docs` 还不存在，所以 `brain` 仍挂载 `./docs:/docs:ro`——**仓库里没有 `docs/` 时这条会建空目录**，
-   拆完之后她的「项目文档」要靠 `/v1/docs` 取。
+1. ~~`/v1/templates` 还不存在~~ 已上线（2026-11-26）。`app/bot/template_catalog.py` 先问它，
+   只在拿不到时退回 `default` / `kaggle` / `conflict` 三个名字与 `BOT_TASK_DEFAULT_BUDGET`
+   （默认 20）——**兜底只在面板不可达时才用**，模板预算以面板给的 `budget.usd` 为准。
+2. ~~`/v1/docs` 还不存在~~ 已上线（2026-11-26）。`app/bot/docs_cache.py` 每 6 小时按
+   `files[].sha256` 比一次、变了才取正文，落到 `docs-cache/`（不进 git），
+   再只读挂给 `brain` 当 `/docs`。**本仓的 `docs/` 只剩自己的两三份说明**，不再冒充面板文档。
 3. `app/bus.py` 的进程内订阅只在 bot 进程内有效；跨进程推送走面板的 `task-push` 桥。
    等面板把事件总线也拆过来，这块可以合并。
 4. ~~CI 还没建~~ 已建：`.github/workflows/ci.yml` 先按同名造出 external 网络与五个卷，

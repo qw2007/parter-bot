@@ -4,6 +4,19 @@
 
 格式按 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号按语义化版本。
 
+## [Unreleased]
+
+### 新增
+- 项目文档不再跟着本仓走：`app/bot/docs_cache.py` 每 6 小时按 `/v1/docs` 的 `sha256` 比一次，
+  变了才取正文（`If-None-Match` 命中就是 304），落到 `docs-cache/`（不进 git），
+  再只读挂给 `brain` 当 `/docs`。`/health` 多一条 `docs` 组件报本地份数与上次同步时间。
+
+### 变更
+- `brain` 的 `/docs` 从 `./docs:/docs:ro`（面板仓文档）换成 `./docs-cache:/docs:ro`——
+  拆仓之后最后一个跨仓挂载到此结束。
+- 文档缓存写盘失败（最常见是目录属主不对）不再只打日志：记进 `STATS.error`，
+  `/health` 那条当场变红，并带出第一个出错的文件名。
+
 ## [0.1.0] - 2026-11-25
 
 第一个可以单独部署的版本：它自己就是一个 QQ 聊天机器人（QQ 收发 + 大脑 + 记忆 + 语音 + 面板），
