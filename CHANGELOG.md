@@ -35,6 +35,13 @@
   「不依赖面板 `app.*`」的守卫（`from ..` 只许 `auth/bus/config/file_text/gsv/tts`，
   不许 `import app.main`，本仓不该出现 `bot_proxy.py` / `bot_store.py`）。
 
+## [0.1.2] - 2026-11-27
+
+### 修复
+- `.gitignore` 被 `.dockerignore` 整类排除，镜像里没有它，新加的「guard/ 必须被忽略」断言
+  在容器内 `FileNotFoundError`。加 `!.gitignore` 例外——和当初 `.env.bot.example` 同一类问题。
+
+（0.1.1 的 tag 留在它自己的提交上不动；镜像从 0.1.2 开始推，免得镜像内容与版本号对不上。）
 ## [0.1.1] - 2026-11-27
 
 ### 新增
