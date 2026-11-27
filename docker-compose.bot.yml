@@ -99,6 +99,8 @@ services:
       - ./config/bot:/srv/config/bot:ro
       # 面板 docs 的本地副本（docs_cache 从 /v1/docs 拉）。这一份同时给 brain 当 /docs 只读用。
       - ./docs-cache:/srv/docs-cache
+      # 宿主 cron 写的隐私守卫状态，只读；没有这个目录时 compose 会建一个空的
+      - ./guard:/srv/guard:ro
       # `/backup` 要能回答「最近一份是哪个」；与 app 同一份只读挂载。
       - ${BACKUP_HOST_DIR:-/root/backups}:/srv/backups:ro
     mem_limit: 384m
