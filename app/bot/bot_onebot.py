@@ -801,19 +801,35 @@ def answer(ev: dict, api, *, actor: str) -> str:
             return "要带任务号，例如 /resume 70"
         task_id = args[0]
         try:
-            active = api.get("/api/kill").get("active") or []
+            # 走 /v1/kills（Bearer）：/api/kill 属页面口，bot 能读到只是因为那边恰好也认 X-Bot-Token。
+            rows = (api_client.get("/v1/kills") or {}).get("kills") or []
         except Exception as exc:  # noqa: BLE001
             return f"读急停旗子失败：{str(exc)[:200]}"
-        hits = [r for r in active if r.get("scope") == "task" and str(r.get("target")) == task_id]
+        hits = [r for r in rows
+                if r.get("active", True) and r.get("scope") == "task"
+                and str(r.get("target")) == task_id]
         if not hits:
             return f"没有生效中的急停指向 #{task_id}。"
-        cancel_id = hits[-1].get("id")
-        try:
-            # 没有「列出活动急停」的 /v1 端点（清单仍走页面口），恢复本身走 /v1
-            result = api_client.post(f"/v1/kill/{cancel_id}/resume", {"actor": actor})
-        except Exception as exc:  # noqa: BLE001
-            return f"恢复失败：{str(exc)[:200]}"
-        return f"已恢复旗子 #{cancel_id}：{result.get('back', 0)} 个任务回到队列。"
+        # 归属：别人的旗子只有主人能解。旗子上的 actor 是按下时那个人（qq:<号>），
+        # 比较不上就说明不是自己按的；系统/探针按的（actor 不是 qq:）谁都能解。
+        foreign = [r for r in hits
+                   if str(r.get("actor") or "").startswith("qq:")
+                   and str(r.get("actor")) != actor]
+        if foreign and not bot_chat.is_owner(ev):
+            who = "、".join(sorted({str(r.get("actor")) for r in foreign}))
+            return (f"#{task_id} 的急停不是你按的（{who}），只有主人能解。"
+                    f"要解就让他自己来说一句。")
+        back = 0
+        done = []
+        for row in hits:
+            try:
+                result = api_client.post(f"/v1/kill/{row['id']}/resume", {"actor": actor})
+            except Exception as exc:  # noqa: BLE001 - 一面失败不影响另一面
+                return f"恢复旗子 #{row.get('id')} 失败：{str(exc)[:160]}"
+            back += int(result.get("back", 0) or 0)
+            done.append(str(row.get("id")))
+        tail = f"{back} 个任务回到队列" if back else "任务保持停着，要重跑再点一次"
+        return f"已解 {'、'.join(done)} 面旗（#{task_id}）：{tail}。"
 
     if cmd == "schedules":
         try:

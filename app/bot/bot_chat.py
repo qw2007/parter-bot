@@ -118,6 +118,34 @@ def _rate_key(chat: str) -> str:
     return f"wat:bot:rate:{chat}"
 
 
+def actor_of(ev: dict) -> str:
+    """谁做的这件事——**用真实身份，不用配置里的名字**。
+
+    `decisions`/`events` 的 `who` 是面板追责的唯一依据，而 `BOT_ACTOR` 是一个固定字符串：
+    几个人共用同一个 bot 时，账本上全是同一个人，「谁批的/谁急停的」当场失真
+    （2026-11-27 面板提出 actor 口径时发现的）。所以从事件里取号，取不到才退回配置。
+
+    形状与 `tasks.created_by` 一致：私聊/群都是 `qq:<号>`；Telegram 是另一套身份，用 `tg:<id>`；
+    群号不拼进来——「同一个人在哪个群做的」在 `events.chat` 上有，拼进 actor 只会让按人聚合变难。
+    """
+    qq = str(ev.get("qq") or "").strip()
+    if qq.isdigit():
+        return (f"tg:{qq}" if ev.get("source") == "telegram" else f"qq:{qq}")
+    return os.environ.get("BOT_ACTOR") or os.environ.get("WEB_ACTOR") or "bot"
+
+
+def is_owner(ev: dict) -> bool:
+    """主人 = 白名单里的第一个私聊号（与 `proactive.owner()`、告警收件人同一口径）。"""
+    try:
+        from . import whitelist
+
+        qqs = whitelist.qqs()
+    except Exception:  # noqa: BLE001 - 白名单读不到就当不是主人，宁可少授权
+        return False
+    qq = str(ev.get("qq") or "").strip()
+    return bool(qqs) and qq == str(qqs[0])
+
+
 def chat_key(ev: dict) -> str:
     """一个会话 = 私聊的号，或群聊的群号。私聊与群聊不共享记忆。
 

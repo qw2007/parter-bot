@@ -190,7 +190,8 @@ async def api_bot_onebot(request: Request, event: dict = Body(...)):
 
     api = bot_onebot.HttpApi(os.environ.get("SELF_BASE_URL", "http://127.0.0.1:8010"),
                              os.environ.get("BOT_TOKEN", ""))
-    actor = os.environ.get("BOT_ACTOR") or os.environ.get("WEB_ACTOR") or "bot"
+    # 用真实身份：`BOT_ACTOR` 是个固定字符串，几个人共用时会把手账全记成同一个人。
+    actor = bot_chat.actor_of(ev)
     # 这些调用是同步 urllib，打进的是**本进程自己**的 8010。在 async 处理器里直接
     # 调会把事件循环堵死（自己等自己），实测 TimeoutError: timed out。放到线程里。
     try:

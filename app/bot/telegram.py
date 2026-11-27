@@ -193,7 +193,8 @@ def handle(ev: dict) -> str | None:
         if cmd == "reset":
             dropped = bot_chat.reset(bot_chat.chat_key(ev))
             return f"好，忘了 {dropped} 条。" if dropped else "本来也没记着什么。"
-        actor = os.environ.get("BOT_ACTOR") or os.environ.get("WEB_ACTOR") or "bot"
+            # 用真实身份：`BOT_ACTOR` 是个固定字符串，几个人共用时会把手账全记成同一个人。
+        actor = bot_chat.actor_of(ev)
         try:
             text = bot_onebot.answer(ev, _api(), actor=actor)
         except Exception as exc:  # noqa: BLE001 —— 一条命令失败不该让整条路停

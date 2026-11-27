@@ -6,11 +6,6 @@
   },
   {
     "method": "GET",
-    "path": "/v1/kills",
-    "why": "急停清单在面板页面看。bot 只发写操作（POST /v1/kill、POST /v1/kill/{id}/resume），不在聊天里列旗子——列出来也没法操作，反而会让人以为能在那儿点。"
-  },
-  {
-    "method": "GET",
     "path": "/v1/tasks/{task_id}/docs/{name}",
     "why": "交接文档走批量口 GET /v1/tasks/{id}/docs（一次八份，省七次往返）；按名字取单份留给面板页面按需点开。"
   }

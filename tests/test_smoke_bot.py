@@ -4321,6 +4321,27 @@ check("cut -c1-120" not in _gds,
 check("grep -cE '^[×?] '" in _gds and "|| PII=1" in _gds,
       "命中数按 × / ? 行数算；扫描失败但解析不出命中时也要判红（count=0 不等于干净）")
 _gitignore = (_R / ".gitignore").read_text(encoding="utf-8")
+# --- 解旗的口径（2026-11-27 与面板对齐的八问） ---------------------------------
+# actor 必须来自事件、不是配置里的固定名字：`BOT_ACTOR` 是全局字符串，几个人共用时
+# 账本上全是同一个人，「谁急停的/谁批的」当场失真。
+from app.bot import bot_chat as _bc_actor
+check(_bc_actor.actor_of({"kind": "private", "qq": "1000100011"}) == "qq:1000100011",
+      "actor 用真实 QQ（形状与 tasks.created_by 一致）")
+check(_bc_actor.actor_of({"kind": "private", "qq": "555", "source": "telegram"}) == "tg:555",
+      "Telegram 是另一套身份，别混进 qq: 命名空间")
+_actor_fb = _bc_actor.actor_of({"kind": "private"})
+check(isinstance(_actor_fb, str) and _actor_fb.strip() != "",
+      "取不到号时也要给出一个非空 actor——空 who 会让账本出现「不知道谁干的」")
+_ing = (_R / "app" / "bot" / "ingress.py").read_text(encoding="utf-8")
+_tg = (_R / "app" / "bot" / "telegram.py").read_text(encoding="utf-8")
+check("bot_chat.actor_of(ev)" in _ing and "bot_chat.actor_of(ev)" in _tg,
+      "两条入口都要用 actor_of(ev)——否则 Telegram 那条仍然把所有人记成一个人")
+_kill_src = (_R / "app" / "bot" / "bot_onebot.py").read_text(encoding="utf-8")
+check('api_client.get("/v1/kills")' in _kill_src and '"/api/kill"' not in _kill_src,
+      "解旗要读 /v1/kills（Bearer），别借 /api/kill 的页面口——那条能通只是因为那边也认 bot 令牌")
+check("for row in hits:" in _kill_src and "is_owner(ev)" in _kill_src,
+      "一个任务可能有多面旗：逐条解，并且别人的旗子只有主人能解")
+
 check("guard/" in _gitignore,
       "guard/ 必须被忽略：下一次 git add -A 就会把它带进历史")
 _hcs = _hc.read_text(encoding="utf-8")
