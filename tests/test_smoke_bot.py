@@ -4393,7 +4393,7 @@ _tg = (_R / "app" / "bot" / "telegram.py").read_text(encoding="utf-8")
 check("bot_chat.actor_of(ev)" in _ing and "bot_chat.actor_of(ev)" in _tg,
       "两条入口都要用 actor_of(ev)——否则 Telegram 那条仍然把所有人记成一个人")
 _kill_src = (_R / "app" / "bot" / "bot_onebot.py").read_text(encoding="utf-8")
-check('api_client.get("/v1/kills")' in _kill_src and '"/api/kill"' not in _kill_src,
+check('api_client.get("/v1/kills' in _kill_src and '"/api/kill"' not in _kill_src,
       "解旗要读 /v1/kills（Bearer），别借 /api/kill 的页面口——那条能通只是因为那边也认 bot 令牌")
 check('api_client.get("/v1/kills?limit=200")' in _kill_src,
       "解旗要一页够大的清单——/v1/kills 默认 20 条且正序，新旗子会被截掉（真机踩过）")
