@@ -4312,6 +4312,17 @@ check("--strict" in _gds and "history-scan.sh --head" in _gds,
       "guard.sh 跑两条扫描（pii --strict + 历史 --head）——只跑一条会漏历史上已经进去的值")
 check('"at"' in _gds and '"hits"' in _gds and '"took_seconds"' in _gds and '"ok"' in _gds,
       "guard.sh 要写面板对齐的四个字段")
+# first 只许存「文件:行号」——存原文等于把真值写进仓库目录的 state.json，
+# 而且 pii-scan 会把那段原文当命中，形成「守卫的红来自守卫自己的日志」的死循环。
+check('state["first"] = detail' in _gds and '文件:行号' in _gds,
+      "first 只能是位置，不能是原文（面板 2026-11-27 指出的泄密面）")
+check("cut -c1-120" not in _gds,
+      "别再把扫描输出的原文截进 state——那段就是真号码/域名/桶名")
+check("grep -cE '^[×?] '" in _gds and "|| PII=1" in _gds,
+      "命中数按 × / ? 行数算；扫描失败但解析不出命中时也要判红（count=0 不等于干净）")
+_gitignore = (_R / ".gitignore").read_text(encoding="utf-8")
+check("guard/" in _gitignore,
+      "guard/ 必须被忽略：下一次 git add -A 就会把它带进历史")
 _hcs = _hc.read_text(encoding="utf-8")
 check("RESULT: PASS" in _hcs and "checks=" in _hcs and "at=" in _hcs,
       "host-ci.sh 要按约定打那三行（两边核对靠它）")

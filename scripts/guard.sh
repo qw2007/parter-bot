@@ -9,6 +9,12 @@
 #
 # 字段与面板侧对齐（`{at, ok, hits, took_seconds}`），路径不同：面板读
 # `workspaces/.guard/state.json`，本仓读 `guard/state.json`（挂给容器的 /srv/guard）。
+# 四个字段是契约，`first` 等是扩展；消费方忽略未知键（面板侧已按这条实现）。
+#
+# ⚠ `first` **只存 `文件:行号`，不存原文**。这里曾经存「第一条命中的前 80 字」，
+#   而命中的内容正是真实号码/域名/桶名——state 文件在仓库目录里，一旦被 `git add`
+#   就把刚洗过的历史又弄脏一次；更糟的是 `pii-scan.sh --strict` 会把这段原文当命中，
+#   于是「守卫的红来自守卫自己的日志」，永远清不掉。看原文请去日志。
 #
 # 宿主 cron 示例（每天 04:20）：
 #   20 4 * * *  cd /root/parter-bot && bash scripts/guard.sh >> /var/log/wat-guard.log 2>&1
@@ -20,23 +26,55 @@ START=$(date +%s)
 
 cd "$REPO" || exit 1
 
+# 从扫描输出里取「第一个命中的 文件:行号」。输出形状：
+#   × scripts/x.sh
+#   12:  1000100011
+#   ? scripts/y.sh（9–11 位数字；是编的就写进 .pii-allow）
+#   40:  1000100010
+# 取第一行 `×`/`?` 的文件名（去掉 `（…）` 后缀）+ 紧跟着那行的行号，绝不取冒号后面的原文。
+first_loc() {  # $1 = 扫描日志；stdout = "path:line" 或空
+  awk '
+    /^[×?] / {
+      f = $2
+      sub(/（.*$/, "", f)
+      if ((getline line) > 0) {
+        sub(/:.*$/, "", line)
+        if (line ~ /^[0-9]+$/) { print f ":" line; exit }
+        print f; exit
+      }
+    }
+  ' "$1" 2>/dev/null
+}
+
 PII=0
 HIS=0
 DETAIL=""
 
 if ! sh scripts/pii-scan.sh --strict > /tmp/guard-pii.$$ 2>&1; then
-  PII=$(grep -c '^  ' /tmp/guard-pii.$$ || true)
-  DETAIL="pii-scan: $(grep -m1 -v '^$' /tmp/guard-pii.$$ | cut -c1-120)"
+  PII=$(grep -cE '^[×?] ' /tmp/guard-pii.$$ || true)
+  loc=$(first_loc /tmp/guard-pii.$$)
+  # 扫描失败但一条都解析不出来（例如缺硬名单）也是红：否则 count=0 会被当成干净。
+  [ "${PII:-0}" -gt 0 ] || PII=1
+  DETAIL="pii-scan${loc:+（$loc）}"
 fi
 if ! sh scripts/history-scan.sh --head > /tmp/guard-his.$$ 2>&1; then
-  H=$(grep -c '^  ' /tmp/guard-his.$$ || true)
+  H=$(grep -cE '^× ' /tmp/guard-his.$$ || true)
+  [ "${H:-0}" -gt 0 ] || H=1
   HIS=$(( HIS + H ))
-  [ -z "$DETAIL" ] && DETAIL="history-scan: $(grep -m1 -v '^$' /tmp/guard-his.$$ | cut -c1-120)"
+  # history-scan 的输出第一列就是命中的真实值，不能抄进 state 文件。
+  [ -z "$DETAIL" ] && DETAIL="history-scan（命中 $HIS 处，原文只在 /var/log/wat-guard.log）"
 fi
 
 PII=${PII:-0}
 HITS=$(( PII + HIS ))
 TOOK=$(( $(date +%s) - START ))
+# 日志留着（原文在这），但别涨得没边：只留最近 2000 行。
+if [ -f /var/log/wat-guard.log ]; then
+  tail -n 2000 /var/log/wat-guard.log > /tmp/wat-guard.tail.$$ 2>/dev/null \
+    && cat /tmp/wat-guard.tail.$$ > /var/log/wat-guard.log 2>/dev/null
+  rm -f /tmp/wat-guard.tail.$$
+fi
+cat /tmp/guard-pii.$$ /tmp/guard-his.$$ 2>/dev/null
 rm -f /tmp/guard-pii.$$ /tmp/guard-his.$$
 
 mkdir -p "$(dirname "$OUT")"
@@ -47,7 +85,7 @@ import json, os, sys, time
 out, hits, took, detail = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4]
 state = {"at": time.time(), "ok": hits == 0, "hits": hits, "took_seconds": took}
 if detail:
-    state["first"] = detail
+    state["first"] = detail          # 只有「文件:行号」，没有原文（见文件头那段为什么）
 tmp = out + ".tmp"
 with open(tmp, "w", encoding="utf-8") as fh:
     json.dump(state, fh, ensure_ascii=False)
