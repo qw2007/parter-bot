@@ -573,6 +573,18 @@ def _v1_error(exc: Exception) -> str:
     return str(exc)[:200]
 
 
+def _unknown_field(exc: Exception) -> bool:
+    """面板嫌 body 里有它不认识的字段（v0.4.2 之前的 also_requeue）时怎么认出来。
+
+    FastAPI 的校验失败是 422 带 `extra fields not permitted`，手写校验是 400 带字段名；
+    两种都按「这个字段它不认识」处理，其余错误照原样报回去。
+    """
+    text = str(exc)
+    return ("also_requeue" in text
+            or "extra fields not permitted" in text
+            or "extra_forbidden" in text)
+
+
 def answer(ev: dict, api, *, actor: str) -> str:
     """事件 → 回给 QQ 的文本。`api.get(path)` / `api.post(path, body)` 返回 dict。"""
     if not ev["text"] and ev.get("media"):
@@ -823,18 +835,34 @@ def answer(ev: dict, api, *, actor: str) -> str:
                     f"要解就让他自己来说一句。")
         back = 0
         done = []
+        already: list[str] = []
         for row in hits:
             # 先取成局部变量再拼：路径里一旦出现 `row["id"]` 这种带引号的表达式，
             # 对账脚本的正则会在第一个引号处截断，把这条调用误判成「不在清单里」（实测踩过）。
             cid = row.get("id")
             try:
-                result = api_client.post(f"/v1/kill/{cid}/resume", {"actor": actor})
+                result = api_client.post(f"/v1/kill/{cid}/resume",
+                                         {"actor": actor, "also_requeue": True})
             except Exception as exc:  # noqa: BLE001 - 一面失败不影响另一面
-                return f"恢复旗子 #{row.get('id')} 失败：{str(exc)[:160]}"
-            back += int(result.get("back", 0) or 0)
+                # 面板 v0.4.2 之前不认识 also_requeue；老版本会直接 422/400。
+                # 认了就按旧行为（它本来就会回队），不认识就退回只带 actor 的调用。
+                if not _unknown_field(exc):
+                    return f"恢复旗子 #{row.get('id')} 失败：{str(exc)[:160]}"
+                try:
+                    result = api_client.post(f"/v1/kill/{cid}/resume", {"actor": actor})
+                except Exception as exc2:  # noqa: BLE001
+                    return f"恢复旗子 #{row.get('id')} 失败：{str(exc2)[:160]}"
+            # v0.4.2 起叫 requeued（resume 只撤旗、回队是另一条端点）；
+            # 过渡期 also_requeue=true 时它仍然会回队并报这个数。老版本叫 back。
+            back += int(result.get("requeued", result.get("back", 0)) or 0)
+            if result.get("already_resumed"):
+                already.append(str(row.get("id")))
             done.append(str(row.get("id")))
+        if not done and already:
+            return f"#{task_id} 的急停已经解过了（旗子 {'、'.join(already)}）——现在没有生效中的旗。"
         tail = f"{back} 个任务回到队列" if back else "任务保持停着，要重跑再点一次"
-        return f"已解 {'、'.join(done)} 面旗（#{task_id}）：{tail}。"
+        extra = f"（其中 {'、'.join(already)} 是之前就解过的）" if already else ""
+        return f"已解 {'、'.join(done)} 面旗（#{task_id}）：{tail}。{extra}"
 
     if cmd == "schedules":
         try:

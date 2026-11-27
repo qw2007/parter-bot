@@ -159,6 +159,9 @@ try:
     text = bot_onebot.answer(bot_onebot.parse_event(msg_event(text="/resume 70")), fake,
                              actor="wang.qian")
     check(_v1_posts[-1][0] == "/v1/kill/21/resume", "/resume 按任务号找到旗子再撤销")
+    check(_v1_posts[-1][1].get("also_requeue") is True,
+          "过渡期带 also_requeue=true：面板 v0.4.2 的 resume 只撤旗，"
+          "不带这个就悄悄变成「任务不再回队」")
     check("已解 21 面旗" in text, "/resume 回复里带上解掉的旗子号")
     # 别人的旗：只有主人能解——这是「谁能解旗」那问问出来的真边界
     _kills_rows["rows"] = [{"id": 22, "scope": "task", "target": "70",
@@ -175,6 +178,30 @@ try:
         check(_v1_posts[-1][0] == "/v1/kill/21/resume", "被拒时不许发出解旗请求")
     finally:
         _bc_owner.is_owner = _old_owner
+    # v0.4.2 起：resume 只撤旗，回队数在 requeued；重复解返回 already_resumed
+    _kills_rows["rows"] = [{"id": 31, "scope": "task", "target": "70",
+                            "active": True, "actor": "wang.qian"}]
+    _old_post_r2 = bot_onebot.api_client.post
+    bot_onebot.api_client.post = lambda path, body: (
+        _v1_posts.append((path, body))
+        or {"resumed": True, "already_resumed": False, "requeued": 2})
+    try:
+        text = bot_onebot.answer(bot_onebot.parse_event(msg_event(text="/resume 70")), fake,
+                                 actor="wang.qian")
+        check("2 个任务回到队列" in text,
+              "v0.4.2 把回队数改叫 requeued——读不到它会让回复说「任务保持停着」而其实回队了")
+        bot_onebot.api_client.post = lambda path, body: (
+            _v1_posts.append((path, body))
+            or {"resumed": True, "already_resumed": True, "requeued": 0})
+        text = bot_onebot.answer(bot_onebot.parse_event(msg_event(text="/resume 70")), fake,
+                                 actor="wang.qian")
+        check("已经解过" in text and "之前就解过的" in text,
+              "重复解要报「已经解过」，不能假装又解了一遍")
+    finally:
+        bot_onebot.api_client.post = _old_post_r2
+        _kills_rows["rows"] = [{"id": 21, "scope": "task", "target": "70",
+                                "active": True, "actor": "wang.qian"}]
+
     _kills_rows["rows"] = [{"id": 21, "scope": "task", "target": "70",
                             "active": True, "actor": "wang.qian"}]
     check(bot_onebot.answer(bot_onebot.parse_event(msg_event(text="/resume 99")), fake,
