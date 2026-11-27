@@ -4158,4 +4158,79 @@ check(re.match(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$", _win_lines[0]) is not None,
       "起点是 ISO 到分钟（2026-11-26T19:55 这种）")
 
 
+# --- /v1 清单对账：调用的每条 /v1 路径，面板都得真有 -------------------------------
+# 面板的清单在 docs/v1-endpoints.json（线上可 GET /v1/docs/v1-endpoints.json）。
+# 这个脚本回答「我调的有几条面板没有」——调错的表现是运行时 404，而且只在某条分支上
+# 才走到，所以要有地方查。第一次跑就抓到一条：`GET /v1/templates/{name}` 面板没有。
+_v1check = _R / "scripts" / "check-v1-manifest.py"
+check(_v1check.is_file(), "对账脚本要在仓里（scripts/check-v1-manifest.py）")
+_v1src = _v1check.read_text(encoding="utf-8")
+check("/v1/docs/v1-endpoints.json" in _v1src, "脚本走线上清单口（/v1/docs/v1-endpoints.json）")
+check("RESULT: PASS" in _v1src and "return 2" in _v1src,
+      "拿不到清单要 exit 2（连不上不能算通过）")
+check("get_raw" in _v1src, "get_raw 也是 GET，别漏（docs_cache 走它）")
+
+import contextlib  # noqa: E402
+import importlib.util as _ilu  # noqa: E402
+
+_spec = _ilu.spec_from_file_location("check_v1_manifest", _v1check)
+_v1m = _ilu.module_from_spec(_spec)
+_spec.loader.exec_module(_v1m)
+
+_used = _v1m.used_pairs()
+check(len(_used) >= 10, f"扫到的 /v1 调用要够多（实际 {len(_used)} 条）")
+check(("POST", "/v1/events") in _used, "写事件走 POST /v1/events（bus.py）")
+check(("GET", "/v1/docs") in _used, "文档缓存走 GET /v1/docs（get_raw 归一成 GET）")
+
+
+def _run_manifest(rows):
+    """用最小清单跑一遍脚本，返回退出码。"""
+    _tmp = Path(tempfile.mkdtemp(prefix="smoke-manifest-"))
+    _f = _tmp / "v1-endpoints.json"
+    _f.write_text(json.dumps(rows), encoding="utf-8")
+    _argv = sys.argv
+    sys.argv = ["check-v1-manifest.py", "--manifest", str(_f)]
+    try:
+        # 它会把「清单 17 条 / 本仓调用 16 条」打到 stdout——冒烟输出里只要结论，
+        # 不要这些中间读数（否则看日志的人会以为哪节在报错）。
+        with contextlib.redirect_stdout(io.StringIO()):
+            return _v1m.main()
+    finally:
+        sys.argv = _argv
+        shutil.rmtree(_tmp, ignore_errors=True)
+
+
+_all = [{"method": m, "path": p} for m, p in sorted(_used)]
+check(_run_manifest(_all) == 0, "本仓真实调用组成的清单必须 PASS")
+check(_run_manifest(_all[1:]) == 1, "清单少一条就必须 FAIL（否则对账是摆设）")
+check(_run_manifest(_all + [{"method": "GET", "path": "/v1/nope"}]) == 0,
+      "清单里多出来的端点只是参考信息，不该判红")
+
+# --- 不依赖面板的 app.*：拆仓后最重要的一条隐性契约 ------------------------------
+# 允许的 `from ..` 只有搬进本仓的那几个模块；任何指向面板（agent/db/settings/
+# monitor/worker/nav/bot_proxy/bot_store/bot_push/templates）的导入都是回归。
+_ALLOWED = {"auth", "bus", "config", "file_text", "gsv", "tts"}
+_fromrel = re.compile(r"^\s*from \.\. import (.+)$", re.M)
+_bad: list[str] = []
+_rel: list[str] = []
+for _py in sorted((_R / "app").rglob("*.py")):
+    for _hit in _fromrel.finditer(_py.read_text(encoding="utf-8")):
+        for _name in [x.strip() for x in _hit.group(1).replace("(", "").replace(")", "").split(",")]:
+            if not _name or _name.startswith("#"):
+                continue
+            _alias = _name.split(" as ")[0].strip()
+            _rel.append(_alias)
+            if _alias not in _ALLOWED:
+                _bad.append(f"{_py.relative_to(_R)}: {_alias}")
+check(not _bad, f"只许 from .. 拿本仓自带的那几个模块，越界：{_bad}")
+check(_rel, "扫描本身要有效（至少要扫到几条 from ..，否则这条断言是空转）")
+
+_MAIN_IMPORTS = ("import app.main", "from app import main", "from app.main import")
+_leaks = [p for p in sorted((_R / "app").rglob("*.py"))
+          if any(tok in p.read_text(encoding="utf-8") for tok in _MAIN_IMPORTS)]
+check(not _leaks, f"不许 import 面板的 app.main：{[str(p.relative_to(_R)) for p in _leaks]}")
+check(not (_R / "app" / "bot_proxy.py").exists() and not (_R / "app" / "bot_store.py").exists(),
+      "面板的 bot_proxy / bot_store 不该出现在本仓")
+
+
 finish("（bot 那一半）")
