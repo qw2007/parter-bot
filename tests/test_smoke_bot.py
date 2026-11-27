@@ -4302,8 +4302,10 @@ try:
 except ValueError as _exc:
     _rows = []
     check(False, f"unused.json 不是合法 JSON：{_exc}")
-check(isinstance(_rows, list) and len(_rows) >= 3,
-      f"unused.json 至少解释三条（现在 {len(_rows) if isinstance(_rows, list) else 0} 条）")
+# 条数不钉死：`/v1/kills` 有了消费者（解旗读它）之后从这份里撤掉了，
+# 钉「至少三条」会把「正确地少了一条」判成红。真正要管的是「没调到的都要有解释」。
+check(isinstance(_rows, list) and len(_rows) >= 1,
+      f"unused.json 要说明清单里没调到的端点（现在 {len(_rows) if isinstance(_rows, list) else 0} 条）")
 check(all(isinstance(r, dict) and r.get("method") and r.get("path") and len(str(r.get("why") or "")) >= 10
           for r in _rows), "unused.json 每条都要 method/path/why，且 why 写清为什么不用（≥10 字）")
 
