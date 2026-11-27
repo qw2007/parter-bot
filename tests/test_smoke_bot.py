@@ -149,12 +149,36 @@ text = bot_onebot.answer(bot_onebot.parse_event(msg_event(text="/kill 70 花钱�
 check(_v1_posts[-1][0] == "/v1/kill" and _v1_posts[-1][1]["target"] == "70"
       and _v1_posts[-1][1]["scope"] == "task", "/kill 真的插旗子，作用域是 task")
 check("已急停 #70" in text, "/kill 回复里带上任务号")
-text = bot_onebot.answer(bot_onebot.parse_event(msg_event(text="/resume 70")), fake,
-                         actor="wang.qian")
-check(_v1_posts[-1][0] == "/v1/kill/21/resume", "/resume 按任务号找到旗子再撤销")
-check("已恢复旗子 #21" in text, "/resume 回复里带上旗子号")
-check(bot_onebot.answer(bot_onebot.parse_event(msg_event(text="/resume 99")), fake,
-                        actor="wang.qian") == "没有生效中的急停指向 #99。", "没有旗子时说明白")
+# 解旗读 /v1/kills：桩掉它，别让冒烟真去连面板
+_old_kills_get = bot_onebot.api_client.get
+_kills_rows = {"rows": [{"id": 21, "scope": "task", "target": "70",
+                         "active": True, "actor": "wang.qian"}]}
+bot_onebot.api_client.get = lambda path, **kw: (
+    {"kills": _kills_rows["rows"]} if path == "/v1/kills" else _old_kills_get(path, **kw))
+try:
+    text = bot_onebot.answer(bot_onebot.parse_event(msg_event(text="/resume 70")), fake,
+                             actor="wang.qian")
+    check(_v1_posts[-1][0] == "/v1/kill/21/resume", "/resume 按任务号找到旗子再撤销")
+    check("已解 21 面旗" in text, "/resume 回复里带上解掉的旗子号")
+    # 别人的旗：只有主人能解——这是「谁能解旗」那问问出来的真边界
+    _kills_rows["rows"] = [{"id": 22, "scope": "task", "target": "70",
+                            "active": True, "actor": "qq:1000100099"}]
+    _old_owner = bot_chat.is_owner
+    bot_chat.is_owner = lambda ev: False
+    try:
+        text = bot_onebot.answer(bot_onebot.parse_event(msg_event(text="/resume 70")), fake,
+                                 actor="qq:1000100011")
+        check("不是你按的" in text and "只有主人能解" in text,
+              "别人按的急停，非主人解不了（要说清是谁按的，而不是含糊拒绝）")
+        check(_v1_posts[-1][0] == "/v1/kill/21/resume", "被拒时不许发出解旗请求")
+    finally:
+        bot_chat.is_owner = _old_owner
+    _kills_rows["rows"] = [{"id": 21, "scope": "task", "target": "70",
+                            "active": True, "actor": "wang.qian"}]
+    check(bot_onebot.answer(bot_onebot.parse_event(msg_event(text="/resume 99")), fake,
+                            actor="wang.qian") == "没有生效中的急停指向 #99。", "没有旗子时说明白")
+finally:
+    bot_onebot.api_client.get = _old_kills_get
 bot_onebot.api_client.post = _old_v1_post
 text = bot_onebot.answer(bot_onebot.parse_event(msg_event(text="/schedules")), fake,
                          actor="wang.qian")
