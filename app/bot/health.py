@@ -207,3 +207,55 @@ def gsv() -> dict:
         return gsv_mod.probe()
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "detail": "%s: %s" % (type(exc).__name__, str(exc)[:120])}
+
+
+#: 守卫状态文件（宿主 cron 写、容器只读）。字段与面板侧对齐：`{at, ok, hits, took_seconds}`。
+GUARD_STATE = (os.environ.get("BOT_GUARD_STATE") or "/srv/guard/state.json").strip()
+#: 超过这么久没跑就报「已经 N 小时没跑」——扫描停了比扫出问题更危险（看起来一直是绿的）。
+GUARD_STALE_HOURS = 26.0
+
+
+def guard() -> dict:
+    """隐私守卫上次扫描的结果（`scripts/guard.sh` 写、宿主 cron 跑）。
+
+    为什么这条要进 `/health`：`pii-scan.sh` 只在自己被跑过的时候才发现问题，
+    而「没人跑」与「跑了没问题」在页面上长得一模一样。把最后一次的时间摊开，
+    才发现「已经 3 天没扫过」——这正是审计里最容易烂掉的一类绿灯。
+    """
+    from pathlib import Path
+
+    path = Path(GUARD_STATE)
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {"ok": False, "detail": "还没跑过守卫扫描（%s 不存在，宿主 cron 装了吗）" % GUARD_STATE}
+    except (OSError, ValueError) as exc:
+        return {"ok": False, "detail": "读不了守卫状态：%s: %s" % (type(exc).__name__, str(exc)[:100])}
+    if not isinstance(raw, dict):
+        return {"ok": False, "detail": "守卫状态不是对象（%s）" % type(raw).__name__}
+
+    at = raw.get("at")
+    try:
+        stamp = float(at)
+    except (TypeError, ValueError):
+        return {"ok": False, "detail": "守卫状态没有可解析的 at：%r" % (at,)}
+    age_h = max(0.0, (time.time() - stamp) / 3600.0)
+    try:
+        hits = int(raw.get("hits") or 0)
+    except (TypeError, ValueError):
+        hits = -1
+    took = raw.get("took_seconds")
+    took_txt = ("，用时 %ss" % took) if took not in (None, "") else ""
+
+    if age_h > GUARD_STALE_HOURS:
+        return {"ok": False,
+                "detail": "守卫扫描已经 %.0f 小时没跑了（阈值 %.0f 小时）——这期间是盲的"
+                          % (age_h, GUARD_STALE_HOURS)}
+    if hits < 0:
+        return {"ok": False, "detail": "守卫状态里的 hits 不是数字：%r" % (raw.get("hits"),)}
+    if hits:
+        first = raw.get("first") or ""
+        return {"ok": False,
+                "detail": "上次扫描 %.0f 小时前命中 %d 处%s%s"
+                          % (age_h, hits, ("：" + str(first)[:80]) if first else "", took_txt)}
+    return {"ok": True, "detail": "上次扫描 %.0f 小时前，干净%s" % (age_h, took_txt)}

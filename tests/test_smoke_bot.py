@@ -4294,4 +4294,68 @@ check(_run_manifest(_extra, unused=_uno) == 1,
       "清单里有、本仓没调、也没写进 unused.json 的端点必须 FAIL（第二方向）")
 check(_run_manifest(_all_u, unused=_uno) == 0, "真实清单 + unused.json 必须 PASS")
 
+# --- 隐私守卫与宿主 CI（2026-11-27，与面板对齐字段语义） -----------------------------
+# 面板那边 `/health` 的 guard 组件读 `workspaces/.guard/state.json`，本仓读
+# `guard/state.json`（挂进容器的 /srv/guard）。路径不同，语义相同：{at, ok, hits, took_seconds}。
+_hs = (_R / "app" / "bot" / "health.py").read_text(encoding="utf-8")
+_sv = (_R / "app" / "bot" / "serve.py").read_text(encoding="utf-8")
+_cp = (_R / "docker-compose.bot.yml").read_text(encoding="utf-8")
+_gd = (_R / "scripts" / "guard.sh")
+_hc = (_R / "scripts" / "host-ci.sh")
+check("def guard() -> dict" in _hs, "health 要有 guard() 探针")
+check('GUARD_STATE' in _hs and 'GUARD_STALE_HOURS' in _hs, "守卫状态路径与阈值要可配（env 覆盖）")
+check('("guard", health.guard)' in _sv, "/health 的探针元组要挂上 guard")
+check("./guard:/srv/guard:ro" in _cp, "compose 要把 guard 目录只读挂进来")
+check(_gd.is_file() and _hc.is_file(), "scripts/guard.sh 与 scripts/host-ci.sh 都要在")
+_gds = _gd.read_text(encoding="utf-8")
+check("--strict" in _gds and "history-scan.sh --head" in _gds,
+      "guard.sh 跑两条扫描（pii --strict + 历史 --head）——只跑一条会漏历史上已经进去的值")
+check('"at"' in _gds and '"hits"' in _gds and '"took_seconds"' in _gds and '"ok"' in _gds,
+      "guard.sh 要写面板对齐的四个字段")
+_hcs = _hc.read_text(encoding="utf-8")
+check("RESULT: PASS" in _hcs and "checks=" in _hcs and "at=" in _hcs,
+      "host-ci.sh 要按约定打那三行（两边核对靠它）")
+check("check-lock.sh" in _hcs and "check-v1-manifest.py --unused" in _hcs,
+      "host-ci.sh 要串起依赖实录与清单对账")
+
+from app.bot import health as _hmod
+
+def _guard_state(payload, path):
+    import json as _j
+    path.write_text(_j.dumps(payload), encoding="utf-8")
+    _old = _hmod.GUARD_STATE
+    _hmod.GUARD_STATE = str(path)
+    try:
+        return _hmod.guard()
+    finally:
+        _hmod.GUARD_STATE = _old
+
+_gdir = Path(tempfile.mkdtemp(prefix="smoke-guard-"))
+try:
+    _missing = _guard_state({}, _gdir / "none.json")
+    _gdir.joinpath("none.json").unlink(missing_ok=True)
+    _old = _hmod.GUARD_STATE
+    _hmod.GUARD_STATE = str(_gdir / "none.json")
+    try:
+        _missing = _hmod.guard()
+    finally:
+        _hmod.GUARD_STATE = _old
+    check(_missing["ok"] is False and "还没跑过" in _missing["detail"],
+          "没有状态文件要报红（「没人跑」和「跑了没问题」不能长一样）")
+
+    _clean = _guard_state({"at": time.time() - 3600, "ok": True, "hits": 0, "took_seconds": 7},
+                          _gdir / "clean.json")
+    check(_clean["ok"] is True and "干净" in _clean["detail"], "一小时前跑过且干净 → 绿")
+
+    _dirty = _guard_state({"at": time.time() - 60, "ok": False, "hits": 2,
+                           "took_seconds": 9, "first": "docs/x.md: 命中"}, _gdir / "dirty.json")
+    check(_dirty["ok"] is False and "命中 2 处" in _dirty["detail"], "有命中要报红并带处数")
+
+    _stale = _guard_state({"at": time.time() - 30 * 3600, "ok": True, "hits": 0},
+                          _gdir / "stale.json")
+    check(_stale["ok"] is False and "没跑" in _stale["detail"], "超过 26 小时没跑要报红")
+    check(_stale["detail"].count("小时") >= 1, "报红要说出「已经多少小时」，否则没法判断严重程度")
+finally:
+    shutil.rmtree(_gdir, ignore_errors=True)
+
 finish("（bot 那一半）")
