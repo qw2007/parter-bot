@@ -130,6 +130,18 @@ cd /root/parter-bot && bash scripts/observe.sh        # 五项一条命令，数
 | stt | `qwspace/pbot-stt` | 同上 |
 | gsv | —（不推） | 用上游 `python:3.10-slim` + 宿主 venv（`GSV_PATH_MAP`），推成镜像反而丢掉 venv |
 
+构建这条链有个坑（2026-11-27 实测）：ACR **个人版**会拒绝带 attestation 的 manifest，
+报 `unknown manifest class for application/vnd.oci.empty.v1+json`。所以构建要关掉这两样：
+
+```bash
+docker compose -f docker-compose.bot.yml build --provenance=false --sbom=false \
+  --build-arg PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple bot
+```
+
+不关也能 build 成功、也能跑，只有 push 那一秒炸——所以「本地跑得好好的」不算数。
+同地域 ECS 上用 `-vpc` 内网域名推/拉，省公网流量：
+`crpi-9akuruochb61ocri-vpc.cn-hangzhou.personal.cr.aliyuncs.com/qwspace/pbot-<svc>`。
+
 规则：**只在打 tag 时推**（`bot` 镜像 1.2 GB，日常推是纯浪费）、**永不 `latest`**。
 推送脚本 `scripts/push-images.sh` 读 `ACR_USER/ACR_PASS/ACR_REGISTRY`，缺了直接拒跑。
 
