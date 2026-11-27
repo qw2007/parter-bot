@@ -153,8 +153,9 @@ check("已急停 #70" in text, "/kill 回复里带上任务号")
 _old_kills_get = bot_onebot.api_client.get
 _kills_rows = {"rows": [{"id": 21, "scope": "task", "target": "70",
                          "active": True, "actor": "wang.qian"}]}
+# 桩要认带 query 的调用：解旗读的是 `/v1/kills?limit=200`（默认一页 20 条会把新旗子截掉）
 bot_onebot.api_client.get = lambda path, **kw: (
-    {"kills": _kills_rows["rows"]} if path == "/v1/kills" else _old_kills_get(path, **kw))
+    {"kills": _kills_rows["rows"]} if path.startswith("/v1/kills") else _old_kills_get(path, **kw))
 try:
     text = bot_onebot.answer(bot_onebot.parse_event(msg_event(text="/resume 70")), fake,
                              actor="wang.qian")
