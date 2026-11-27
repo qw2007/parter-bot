@@ -35,6 +35,21 @@
   「不依赖面板 `app.*`」的守卫（`from ..` 只许 `auth/bus/config/file_text/gsv/tts`，
   不许 `import app.main`，本仓不该出现 `bot_proxy.py` / `bot_store.py`）。
 
+## [0.1.1] - 2026-11-27
+
+### 新增
+- `scripts/check-v1-manifest.py`：`/v1` 清单对账（双向，`--unused unused.json` 说明「为什么没调」），
+  第一次跑就抓到 `template_catalog` 调了一个不存在的端点、并且读错了 `items` 键。
+- `scripts/guard.sh` + `/health` 的 `guard` 组件：把「没人跑」和「跑了没问题」分开。
+- `scripts/host-ci.sh`：宿主上的冒烟 + 依赖实录 + 对账，末尾固定三行（`RESULT/checks/at`）。
+- `scripts/push-images.sh`：ACR 推送（缺凭据、工作树脏、`latest`、没有对应 tag 都拒跑）。
+
+### 修复
+- `guard/state.json` 的 `first` 原来存命中的前 80 字——那是真号码/域名/桶名，等于把刚洗过的
+  历史再弄脏一次，还会让 `pii-scan` 命中自己的日志。现在只存 `文件:行号`。
+- 命中数原来按缩进行数，永远数到 0（扫描器打的是 `12:  值`），于是「扫描红了」被写成
+  `ok:true, hits:0`。现在按 `× / ?` 行头数，且「失败但解析不出命中」也判红。
+
 ## [0.1.0] - 2026-11-25
 
 第一个可以单独部署的版本：它自己就是一个 QQ 聊天机器人（QQ 收发 + 大脑 + 记忆 + 语音 + 面板），
