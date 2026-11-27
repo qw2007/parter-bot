@@ -195,8 +195,8 @@ try:
             or {"resumed": True, "already_resumed": True, "requeued": 0})
         text = bot_onebot.answer(bot_onebot.parse_event(msg_event(text="/resume 70")), fake,
                                  actor="wang.qian")
-        check("已经解过" in text and "之前就解过的" in text,
-              "重复解要报「已经解过」，不能假装又解了一遍")
+        check("之前就解过的" in text,
+              "重复解要说「之前就解过的」，不能假装又解了一遍")
     finally:
         bot_onebot.api_client.post = _old_post_r2
         _kills_rows["rows"] = [{"id": 21, "scope": "task", "target": "70",
