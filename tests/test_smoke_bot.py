@@ -163,8 +163,10 @@ try:
     # 别人的旗：只有主人能解——这是「谁能解旗」那问问出来的真边界
     _kills_rows["rows"] = [{"id": 22, "scope": "task", "target": "70",
                             "active": True, "actor": "qq:1000100099"}]
-    _old_owner = bot_chat.is_owner
-    bot_chat.is_owner = lambda ev: False
+    from app.bot import bot_chat as _bc_owner
+
+    _old_owner = _bc_owner.is_owner
+    _bc_owner.is_owner = lambda ev: False
     try:
         text = bot_onebot.answer(bot_onebot.parse_event(msg_event(text="/resume 70")), fake,
                                  actor="qq:1000100011")
@@ -172,7 +174,7 @@ try:
               "别人按的急停，非主人解不了（要说清是谁按的，而不是含糊拒绝）")
         check(_v1_posts[-1][0] == "/v1/kill/21/resume", "被拒时不许发出解旗请求")
     finally:
-        bot_chat.is_owner = _old_owner
+        _bc_owner.is_owner = _old_owner
     _kills_rows["rows"] = [{"id": 21, "scope": "task", "target": "70",
                             "active": True, "actor": "wang.qian"}]
     check(bot_onebot.answer(bot_onebot.parse_event(msg_event(text="/resume 99")), fake,
