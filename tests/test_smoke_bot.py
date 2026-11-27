@@ -4394,6 +4394,11 @@ check("bot_chat.actor_of(ev)" in _ing and "bot_chat.actor_of(ev)" in _tg,
 _kill_src = (_R / "app" / "bot" / "bot_onebot.py").read_text(encoding="utf-8")
 check('api_client.get("/v1/kills")' in _kill_src and '"/api/kill"' not in _kill_src,
       "解旗要读 /v1/kills（Bearer），别借 /api/kill 的页面口——那条能通只是因为那边也认 bot 令牌")
+check('api_client.get("/v1/kills?limit=200")' in _kill_src,
+      "解旗要一页够大的清单——/v1/kills 默认 20 条且正序，新旗子会被截掉（真机踩过）")
+_manifest_src = (_R / "scripts" / "check-v1-manifest.py").read_text(encoding="utf-8")
+check('m.group(2).split("?", 1)[0]' in _manifest_src,
+      "对账要按路径比——带 query 的调用（?limit=200）不是「清单里没有的端点」")
 check("for row in hits:" in _kill_src and "is_owner(ev)" in _kill_src,
       "一个任务可能有多面旗：逐条解，并且别人的旗子只有主人能解")
 

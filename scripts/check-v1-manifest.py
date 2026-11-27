@@ -52,7 +52,8 @@ def used_pairs(root: Path | None = None) -> dict[tuple[str, str], str]:
             for m in CALL_RE.finditer(line):
                 # `get_raw` 是同一个 GET，只是不解析 JSON（文档正文/清单用）
                 method = "GET" if m.group(1) == "get_raw" else m.group(1).upper()
-                out.setdefault((method, m.group(2)),
+                # 带 query 的调用按路径比：`/v1/kills?limit=200` 不是新端点
+                out.setdefault((method, m.group(2).split("?", 1)[0]),
                                f"{path.relative_to(base)}:{lineno}")
     return out
 

@@ -814,13 +814,18 @@ def answer(ev: dict, api, *, actor: str) -> str:
         task_id = args[0]
         try:
             # 走 /v1/kills（Bearer）：/api/kill 属页面口，bot 能读到只是因为那边恰好也认 X-Bot-Token。
-            rows = (api_client.get("/v1/kills") or {}).get("kills") or []
+            # 默认一页只有 20 条、而且是**正序**：新按的旗子排在最后，会被截掉。
+            # 真机踩过——`/resume 5749` 明明刚 `/kill` 过，却回「没有生效中的急停」。
+            rows = (api_client.get("/v1/kills?limit=200") or {}).get("kills") or []
         except Exception as exc:  # noqa: BLE001
             return f"读急停旗子失败：{str(exc)[:200]}"
         hits = [r for r in rows
                 if r.get("active", True) and r.get("scope") == "task"
                 and str(r.get("target")) == task_id]
         if not hits:
+            if len(rows) >= 200:
+                return (f"旗子太多，这一页没看到 #{task_id} 的——去面板把老的清一清，"
+                        f"或者直接告诉我旗子号。")
             return f"没有生效中的急停指向 #{task_id}。"
         # 归属：别人的旗子只有主人能解。旗子上的 actor 是按下时那个人（qq:<号>），
         # 比较不上就说明不是自己按的；系统/探针按的（actor 不是 qq:）谁都能解。
