@@ -10,8 +10,11 @@
 # 版本库与桌面元数据
 .git
 .github
-.gitignore
 .gitattributes
+# .gitignore 例外：冒烟里有一条「guard/ 必须被忽略」的断言要读它。
+# （和 .env.bot.example 同理：排除规则整类排除时，被断言的样本文件会一起消失。）
+.gitignore
+!.gitignore
 
 # 文档不进镜像：拆仓后 docs/ 是历史与计划（handoff、耦合表、检查单），
 # 运行与自检都不读；它也不该跟着镜像被推到 registry。
