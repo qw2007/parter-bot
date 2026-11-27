@@ -102,6 +102,49 @@ cd /root/parter-bot && bash scripts/observe.sh        # 五项一条命令，数
 
 `scripts/*.sh` 里凡是取容器名/日志的地方都按本仓的 `wat-bot-*` 写；面板那份是给面板用的，别混。
 
+## 宿主上的三件事（cron / 发布 / 轮换）
+
+### 1. 两条 cron
+
+```cron
+# /etc/cron.d/wat-guard-bot —— 隐私守卫，结果给 /health 的 guard 组件读
+20 4 * * *  root  cd /root/parter-bot && bash scripts/guard.sh >> /var/log/wat-guard.log 2>&1
+
+# /etc/cron.d/wat-ci-bot —— 冒烟 + 依赖实录 + 清单对账（面板 #6 的分工：bot 归这边）
+30 4 * * *  root  cd /root/parter-bot && bash scripts/host-ci.sh >> /var/log/wat-ci.log 2>&1
+```
+
+两条都落日志、都由人看末尾三行（`RESULT:` / `checks=` / `at=`），与面板侧同格式。
+`guard.sh` 写的 `guard/state.json` 只读挂进容器，`/health` 的 `guard` 组件超过 26 小时没跑就报红——
+**「没人跑」和「跑了没问题」不能长一样**。
+
+### 2. 镜像发布（ACR 个人版）
+
+只推**自建**的四个；`napcat`、`redis-bot` 用上游镜像 + digest 固定，不自己存。
+命名是**单级仓库名**（ACR 个人版不支持 `ns/repo/sub` 两级）：
+
+| 服务 | 仓库 | tag |
+| --- | --- | --- |
+| bot | `qwspace/pbot-bot` | `vX.Y.Z` + `<git-sha12>` |
+| brain | `qwspace/pbot-brain` | 同上 |
+| stt | `qwspace/pbot-stt` | 同上 |
+| gsv | `qwspace/pbot-gsv` | 同上 |
+
+规则：**只在打 tag 时推**（`bot` 镜像 1.2 GB，日常推是纯浪费）、**永不 `latest`**。
+推送脚本 `scripts/push-images.sh` 读 `ACR_USER/ACR_PASS/ACR_REGISTRY`，缺了直接拒跑。
+
+### 3. 轮换令牌：要设一个变量
+
+面板的 `scripts/rotate-token.sh` 已经能自己找 NapCat 栈，但它不知道**我们的** compose 在哪：
+
+```bash
+export NAP_COMPOSE_FILE=/root/parter-bot/docker-compose.bot.yml   # 注意是本仓的文件名
+bash /root/work-as-team/scripts/rotate-token.sh                   # 不带 --apply 只打印计划
+```
+
+轮换 NapCat 的上报令牌**必须重启 NapCat = 掉登录态 = 要扫码**，所以这一步天生是人工事件，
+跑之前把手机上的扫码准备好。
+
 ## ⚠️ 重新克隆本仓会删掉她的记忆
 
 `brain/memory/`（事实、人物档案、journal、承诺账本）与 `brain/persona/` 是**运行时数据，不在 git 里**。
