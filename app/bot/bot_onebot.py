@@ -815,7 +815,9 @@ def answer(ev: dict, api, *, actor: str) -> str:
         foreign = [r for r in hits
                    if str(r.get("actor") or "").startswith("qq:")
                    and str(r.get("actor")) != actor]
-        if foreign and not bot_chat.is_owner(ev):
+        from . import bot_chat as _chat  # 局部导入：模块级会成环（与上面几处同因）
+
+        if foreign and not _chat.is_owner(ev):
             who = "、".join(sorted({str(r.get("actor")) for r in foreign}))
             return (f"#{task_id} 的急停不是你按的（{who}），只有主人能解。"
                     f"要解就让他自己来说一句。")
