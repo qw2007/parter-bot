@@ -120,7 +120,7 @@ cd /root/parter-bot && bash scripts/observe.sh        # 五项一条命令，数
 
 ### 2. 镜像发布（ACR 个人版）
 
-只推**自建**的四个；`napcat`、`redis-bot` 用上游镜像 + digest 固定，不自己存。
+只推**自建**的三个；`napcat`、`redis-bot` 用上游镜像 + digest 固定，不自己存。
 命名是**单级仓库名**（ACR 个人版不支持 `ns/repo/sub` 两级）：
 
 | 服务 | 仓库 | tag |
@@ -128,7 +128,7 @@ cd /root/parter-bot && bash scripts/observe.sh        # 五项一条命令，数
 | bot | `qwspace/pbot-bot` | `vX.Y.Z` + `<git-sha12>` |
 | brain | `qwspace/pbot-brain` | 同上 |
 | stt | `qwspace/pbot-stt` | 同上 |
-| gsv | `qwspace/pbot-gsv` | 同上 |
+| gsv | —（不推） | 用上游 `python:3.10-slim` + 宿主 venv（`GSV_PATH_MAP`），推成镜像反而丢掉 venv |
 
 规则：**只在打 tag 时推**（`bot` 镜像 1.2 GB，日常推是纯浪费）、**永不 `latest`**。
 推送脚本 `scripts/push-images.sh` 读 `ACR_USER/ACR_PASS/ACR_REGISTRY`，缺了直接拒跑。
