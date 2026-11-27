@@ -153,17 +153,47 @@ docker compose -f docker-compose.bot.yml --env-file /root/work-as-team/.env \
 契约细节在面板仓的 `docs/v1-endpoints.json` 与 `docs/v1-tasks-contract.md`。
 **`/v1` 只增不改**；要改字段先改契约、两仓同时动。
 
+清单对不对得上，跑一次就知道（这也是「调了个不存在的端点」的唯一发现手段，
+第一次跑就抓到 `GET /v1/templates/{name}` 面板其实没有）：
+
+```bash
+# 宿主或容器内都行，只要能连上面板
+SERVICE_TOKEN=... PANEL_BASE=http://app:8010 python3 scripts/check-v1-manifest.py
+python3 scripts/check-v1-manifest.py --manifest /path/to/v1-endpoints.json   # 离线
+```
+
+退出码 `0` 全对上；`1` 有本仓调用但清单没有；**`2` 是拿不到清单，不算通过**。
+
+### `PANEL_BOT_UPSTREAM` 归谁、怎么反代
+
+这个变量**属于面板**，不属于本仓——写在这里只是为了让两边口径一致：
+
+| 项 | 口径 |
+| --- | --- |
+| 谁反代谁 | 面板 `app/bot_proxy.py` 把 `/bot` 与 `/api/bot/*` 反代到本仓 bot 容器；本仓 bot 只监听 `8010`，不对外发布端口 |
+| 变量 | `PANEL_BOT_UPSTREAM`（面板侧，形如 `http://bot:8010`）。**空 = 完全不注册反代**，`/bot` 就是 404 |
+| 例外 | `/api/bot/onebot` **不进反代**：NapCat 的上报直接打 `bot:8010`，签名闸在 bot 这一侧 |
+| 路径细节 | `/bot/` 由面板 301 到 `/bot`（页面里 `app.css` 是相对路径，带斜杠会白屏） |
+| 网络前提 | 两仓共用 external network `work-as-team_default`；没有它，`http://bot:8010` 解析不到 |
+| 别在本仓配它 | `PANEL_BOT_UPSTREAM` 是「面板 → bot」方向；bot 自己配了等于自己调自己（`_DIRECTIONAL` 那条断言） |
+
+反方向（bot → 面板）是 `API_BASE_URL`（默认 `http://app:8010`）+ `SERVICE_TOKEN`；
+面板 → bot 的写口用 `X-Bot-Token`（`/api/bot/task-push`、`/api/bot/say`）。三套令牌互不替代。
+
+
 ## 还没做完的（v0 的已知缺口）
 
-1. ~~`/v1/templates` 还不存在~~ 已上线（2026-11-26）。`app/bot/template_catalog.py` 先问它，
-   只在拿不到时退回 `default` / `kaggle` / `conflict` 三个名字与 `BOT_TASK_DEFAULT_BUDGET`
-   （默认 20）——**兜底只在面板不可达时才用**，模板预算以面板给的 `budget.usd` 为准。
+1. ~~`/v1/templates` 还不存在~~ 已上线（2026-11-26）。`app/bot/template_catalog.py` 只打
+   `GET /v1/templates`（回 `items`，按 `id`/`name` 选，缓存 60 秒），拿不到时退回
+   `default` / `kaggle` / `conflict` 三个名字与 `BOT_TASK_DEFAULT_BUDGET`（默认 20）——
+   **兜底只在面板不可达时才用**，模板预算以面板给的 `budget.usd` 为准。
+   2026-11-27 修掉两处静默失效：旧版读 `data["templates"]`（面板回的是 `items`，永远取空）、
+   旧版 `load_template()` 打 `GET /v1/templates/{name}`（面板**没有**这条路由，404 后被吞）。
 2. ~~`/v1/docs` 还不存在~~ 已上线（2026-11-26）。`app/bot/docs_cache.py` 每 6 小时按
    `files[].sha256` 比一次、变了才取正文，落到 `docs-cache/`（不进 git），
    再只读挂给 `brain` 当 `/docs`。**本仓的 `docs/` 只剩自己的两三份说明**，不再冒充面板文档。
 3. `app/bus.py` 的进程内订阅只在 bot 进程内有效；跨进程推送走面板的 `task-push` 桥。
-   等面板把事件总线也拆过来，这块可以合并。
-4. ~~CI 还没建~~ 已建：`.github/workflows/ci.yml` 先按同名造出 external 网络与五个卷，
+   等面板把事件总线也拆过来，这块可以合并。4. ~~CI 还没建~~ 已建：`.github/workflows/ci.yml` 先按同名造出 external 网络与五个卷，
    再 `config -q` → `build` → 起 `redis-bot` → **在镜像里**跑 `tests/test_smoke_bot.py`。
    不需要面板 app：冒烟里对 `/v1` 的调用全是打桩的，NapCat 与 brain 也是桩。
 5. ~~`COPY . .` 未瘦身~~ 已收：`Dockerfile.bot` 逐项 `COPY`（`app` / `brain` / `packages` /
@@ -171,6 +201,12 @@ docker compose -f docker-compose.bot.yml --env-file /root/work-as-team/.env \
    由 `.dockerignore` 挡在上下文外。镜像总大小仍是 **1.2 GB**——那是 `funasr`/`torch` 这些
    依赖的体积，瘦身省下的是「不该进层的东西」，不是 GB。清单漂移由冒烟兜住：
    少 COPY 一项，读它的断言当场 `FileNotFoundError`。
+6. `/v1` 清单对账**只在冒烟里跑**（`scripts/check-v1-manifest.py` + 四条断言），
+   没进 CI：CI 的 runner 连不上面板，脚本在拿不到清单时退出码是 2（刻意不判绿）。
+   要让它成为发布闸，得在宿主上跑一次并把退出码记进发布记录。
+7. `guard.yml`（两仓同款的 PII 守卫）还没接：面板侧已定「不用 GHA，改宿主 cron + `/health`
+   的 guard 组件」，本仓对应的是 `scripts/pii-scan.sh --strict` + `scripts/history-scan.sh`
+   两条宿主脚本，尚未挂 cron。
 
 ## 依赖：意图与实录
 

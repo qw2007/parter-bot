@@ -17,6 +17,24 @@
 - 文档缓存写盘失败（最常见是目录属主不对）不再只打日志：记进 `STATS.error`，
   `/health` 那条当场变红，并带出第一个出错的文件名。
 
+### 修复
+- `template_catalog` 两处静默失效：读 `data["templates"]`（面板回的是 `items`，永远取空）、
+  `load_template()` 打 `GET /v1/templates/{name}`（面板**没有**这条路由，404 被吞掉）。
+  现在只打 `GET /v1/templates`，按 `id`/`name` 选，清单缓存 60 秒。
+- 面板 `GET /v1/bot/settings` 从 2026-11-26 起把 `BOT_*` 也并进同一个快照，来源词表变成
+  `库（谁改）/.env/默认`；本仓映射一次认全，并把「远端回空值」继续往 env → 出厂值走
+  （清空过的开关不再显示成空输入框）。
+- `Dockerfile.bot` 漏拷 `.observe-window`：逐项 `COPY` 带不上根目录下的点号文件，
+  `observe.sh` 在镜像里读不到窗口起点（冒烟当场 `FileNotFoundError`）。
+
+### 新增（对账）
+- `scripts/check-v1-manifest.py`：扫本仓 `api_client.{get,post,get_raw}` 的字面量路径，
+  与面板 `docs/v1-endpoints.json` 对账。退出码 0 全部对得上 / 1 有本仓调用但清单里没有 /
+  **2 拿不到清单（不算通过）**。第一次跑就抓到上面 `templates/{name}` 那条。
+- 冒烟加两节：对账脚本三条行为（真实调用集 PASS、少一条 FAIL、多出端点不判红）+
+  「不依赖面板 `app.*`」的守卫（`from ..` 只许 `auth/bus/config/file_text/gsv/tts`，
+  不许 `import app.main`，本仓不该出现 `bot_proxy.py` / `bot_store.py`）。
+
 ## [0.1.0] - 2026-11-25
 
 第一个可以单独部署的版本：它自己就是一个 QQ 聊天机器人（QQ 收发 + 大脑 + 记忆 + 语音 + 面板），
