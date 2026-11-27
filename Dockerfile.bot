@@ -37,6 +37,8 @@ COPY .env.bot.example ./
 # 目录 COPY 带上——2026-11-26 漏了这一行，冒烟在容器里报
 # `FileNotFoundError: /srv/.observe-window`。点号开头的入库文件都要单独列。
 COPY .observe-window ./
+# 对账第二方向的说明文件，冒烟会读它（缺了冒烟当场红，所以别漏）
+COPY unused.json ./
 
 USER app
 EXPOSE 8010

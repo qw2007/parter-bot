@@ -4183,13 +4183,15 @@ check(("POST", "/v1/events") in _used, "写事件走 POST /v1/events（bus.py）
 check(("GET", "/v1/docs") in _used, "文档缓存走 GET /v1/docs（get_raw 归一成 GET）")
 
 
-def _run_manifest(rows):
-    """用最小清单跑一遍脚本，返回退出码。"""
+def _run_manifest(rows, unused=None):
+    """用最小清单跑一遍脚本，返回退出码。`unused` 给了就打开第二方向。"""
     _tmp = Path(tempfile.mkdtemp(prefix="smoke-manifest-"))
     _f = _tmp / "v1-endpoints.json"
     _f.write_text(json.dumps(rows), encoding="utf-8")
     _argv = sys.argv
     sys.argv = ["check-v1-manifest.py", "--manifest", str(_f)]
+    if unused is not None:
+        sys.argv += ["--unused", str(unused)]
     try:
         # 它会把「清单 17 条 / 本仓调用 16 条」打到 stdout——冒烟输出里只要结论，
         # 不要这些中间读数（否则看日志的人会以为哪节在报错）。
@@ -4232,5 +4234,64 @@ check(not _leaks, f"不许 import 面板的 app.main：{[str(p.relative_to(_R)) 
 check(not (_R / "app" / "bot_proxy.py").exists() and not (_R / "app" / "bot_store.py").exists(),
       "面板的 bot_proxy / bot_store 不该出现在本仓")
 
+
+# --- 与面板的边界：对账第二方向 + 不依赖面板（2026-11-27，对齐面板清单 §1.2/§2） --------
+# 面板给的三条断言是按「bot 是镜像里 /srv/app」以外的情况写的（他们假设 /srv/app 属于面板），
+# 本仓的形状是：镜像 WORKDIR=/srv，`app` 就是本仓的包。所以按本仓校正成等价的三条。
+import app as _app_pkg
+
+_app_dir = Path(_app_pkg.__file__).resolve().parent
+check(_app_dir == (_R / "app").resolve(),
+      f"app 必须是本仓的包（实际 {_app_dir}，期望 {(_R / 'app')}）")
+_PANEL_ONLY = ("main.py", "worker.py", "db.py", "monitor.py", "nav.py", "settings.py",
+               "api_v1.py", "bot_store.py", "bot_proxy.py", "bot_push.py")
+_present = [n for n in _PANEL_ONLY if (_R / "app" / n).exists()]
+check(not _present, f"面板专属的 app 模块不该出现在本仓：{_present}")
+
+_ABS_BAN = re.compile(
+    r"^\s*(?:from app import (?:db|worker|monitor|main|settings|nav|templates|queue|models)\b"
+    r"|from app\.(?:db|worker|monitor|main|settings|nav|templates|queue|models)\b"
+    r"|import app\.(?:db|worker|monitor|main|settings|nav|templates|queue|models)\b)", re.M)
+_abs_hits = [f"{p.relative_to(_R)}" for p in sorted((_R / "app").rglob("*.py"))
+             if _ABS_BAN.search(p.read_text(encoding="utf-8"))]
+check(not _abs_hits, f"不许绝对导入面板模块（db/worker/monitor/main/settings/nav/templates）：{_abs_hits}")
+
+_COMPOSE_FILES = ("docker-compose.bot.yml", "Dockerfile.bot", "Dockerfile.stt")
+_PANEL_PATHS = ("../work-as-team", "../parter-bot", "/root/work-as-team", "/srv/../work-as-team")
+_path_hits = []
+for _name in _COMPOSE_FILES:
+    _p = _R / _name
+    if not _p.exists():
+        _path_hits.append(f"{_name}: 缺文件")
+        continue
+    _txt = _p.read_text(encoding="utf-8")
+    _path_hits += [f"{_name}: {t}" for t in _PANEL_PATHS if t in _txt]
+check(not _path_hits, f"compose / Dockerfile 里不许出现面板仓路径：{_path_hits}")
+
+# `unused.json`：清单里「故意不调」的每一条都要有理由，否则下一个人不知道是没跟进还是不需要
+_uno = _R / "unused.json"
+check(_uno.exists(), "unused.json 要在（对账第二方向靠它）")
+try:
+    _rows = json.loads(_uno.read_text(encoding="utf-8"))
+except ValueError as _exc:
+    _rows = []
+    check(False, f"unused.json 不是合法 JSON：{_exc}")
+check(isinstance(_rows, list) and len(_rows) >= 3,
+      f"unused.json 至少解释三条（现在 {len(_rows) if isinstance(_rows, list) else 0} 条）")
+check(all(isinstance(r, dict) and r.get("method") and r.get("path") and len(str(r.get("why") or "")) >= 10
+          for r in _rows), "unused.json 每条都要 method/path/why，且 why 写清为什么不用（≥10 字）")
+
+_v1m_src = (_R / "scripts" / "check-v1-manifest.py").read_text(encoding="utf-8")
+check("(?:api_client\\.)?" in _v1m_src,
+      "扫描要连裸 get(/post( 一起认——包装函数在 api_client.py 里就是裸调用，只认前缀会漏 10 条")
+check("--unused" in _v1m_src and "unexplained" in _v1m_src,
+      "对账要支持第二方向：清单有、本仓没调且没在 unused.json 里说明，就得 FAIL")
+
+# 行为：清单里多一条本仓不调、也没解释的端点 → 必须 1（否则「没跟上」永远是绿的）
+_all_u = [{"method": m, "path": p} for m, p in sorted(_used)]
+_extra = _all_u + [{"method": "GET", "path": "/v1/nobody-calls-me"}]
+check(_run_manifest(_extra, unused=_uno) == 1,
+      "清单里有、本仓没调、也没写进 unused.json 的端点必须 FAIL（第二方向）")
+check(_run_manifest(_all_u, unused=_uno) == 0, "真实清单 + unused.json 必须 PASS")
 
 finish("（bot 那一半）")
