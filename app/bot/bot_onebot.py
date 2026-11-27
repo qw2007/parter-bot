@@ -824,8 +824,11 @@ def answer(ev: dict, api, *, actor: str) -> str:
         back = 0
         done = []
         for row in hits:
+            # 先取成局部变量再拼：路径里一旦出现 `row["id"]` 这种带引号的表达式，
+            # 对账脚本的正则会在第一个引号处截断，把这条调用误判成「不在清单里」（实测踩过）。
+            cid = row.get("id")
             try:
-                result = api_client.post(f"/v1/kill/{row['id']}/resume", {"actor": actor})
+                result = api_client.post(f"/v1/kill/{cid}/resume", {"actor": actor})
             except Exception as exc:  # noqa: BLE001 - 一面失败不影响另一面
                 return f"恢复旗子 #{row.get('id')} 失败：{str(exc)[:160]}"
             back += int(result.get("back", 0) or 0)
