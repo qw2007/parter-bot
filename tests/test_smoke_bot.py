@@ -159,10 +159,9 @@ bot_onebot.api_client.get = lambda path, **kw: (
 try:
     text = bot_onebot.answer(bot_onebot.parse_event(msg_event(text="/resume 70")), fake,
                              actor="wang.qian")
-    check(_v1_posts[-1][0] == "/v1/kill/21/resume", "/resume 按任务号找到旗子再撤销")
-    check(_v1_posts[-1][1].get("also_requeue") is True,
-          "过渡期带 also_requeue=true：面板 v0.4.2 的 resume 只撤旗，"
-          "不带这个就悄悄变成「任务不再回队」")
+    # v0.4.2 起两件事正交：resume 只撤旗，requeue 才回队。顺序不能反（反了是 403）。
+    check(_v1_posts[-2][0] == "/v1/kill/21/resume" and _v1_posts[-1][0] == "/v1/kill/21/requeue",
+          "/resume 先撤旗、再要求回队——两条调用，顺序不能反")
     check("已解 21 面旗" in text, "/resume 回复里带上解掉的旗子号")
     # 别人的旗：只有主人能解——这是「谁能解旗」那问问出来的真边界
     _kills_rows["rows"] = [{"id": 22, "scope": "task", "target": "70",
@@ -198,6 +197,19 @@ try:
                                  actor="wang.qian")
         check("之前就解过的" in text,
               "重复解要说「之前就解过的」，不能假装又解了一遍")
+
+        # 还有别的旗子压着 → requeue 回 403 kill_still_active。这要提示，不该当故障报。
+        def _post_blocked(path, body):
+            _v1_posts.append((path, body))
+            if path.endswith("/requeue"):
+                raise RuntimeError('HTTP 403: {"detail": "kill_still_active"}')
+            return {"resumed": True, "already_resumed": False}
+
+        bot_onebot.api_client.post = _post_blocked
+        text = bot_onebot.answer(bot_onebot.parse_event(msg_event(text="/resume 70")), fake,
+                                 actor="wang.qian")
+        check("还有别的旗子压着" in text and "失败" not in text,
+              "kill_still_active 要说清「还有别的旗子压着」，别报成「回队失败」")
     finally:
         bot_onebot.api_client.post = _old_post_r2
         _kills_rows["rows"] = [{"id": 21, "scope": "task", "target": "70",

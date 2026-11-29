@@ -6,6 +6,16 @@
 
 ## [Unreleased]
 
+### 变更
+
+- 解旗跟着面板 v0.4.2 的语义拆分走：`/resume` 现在**先撤旗、再显式回队**
+  （`POST /v1/kill/{cid}/resume` → `POST /v1/kill/{cid}/requeue`），
+  不再依赖过渡参数 `also_requeue`。回队被 `403 kill_still_active` 拒绝时
+  提示「还有别的旗子压着」，不报成故障。
+- `/v1/kills` 带 `?limit=200` 取清单：默认页只有 20 条且正序，新按的旗子会被截在页外
+  （真机踩过：刚 `/kill` 完 `/resume` 却说「没有生效中的急停」）。
+
+
 ### 新增
 - 项目文档不再跟着本仓走：`app/bot/docs_cache.py` 每 6 小时按 `/v1/docs` 的 `sha256` 比一次，
   变了才取正文（`If-None-Match` 命中就是 304），落到 `docs-cache/`（不进 git），
