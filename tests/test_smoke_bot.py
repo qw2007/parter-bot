@@ -170,12 +170,15 @@ try:
 
     _old_owner = _bc_owner.is_owner
     _bc_owner.is_owner = lambda ev: False
+    _n_before = len(_v1_posts)
     try:
         text = bot_onebot.answer(bot_onebot.parse_event(msg_event(text="/resume 70")), fake,
                                  actor="qq:1000100011")
         check("不是你按的" in text and "只有主人能解" in text,
               "别人按的急停，非主人解不了（要说清是谁按的，而不是含糊拒绝）")
-        check(_v1_posts[-1][0] == "/v1/kill/21/resume", "被拒时不许发出解旗请求")
+        # 被拒时一个请求都不许发。别写成「最后一条还是上一条」——上一条现在
+        # 是 21 的 requeue（两件事正交之后每次解旗都是两次调用），钉死具体路径会假红。
+        check(len(_v1_posts) == _n_before, "被拒时不许发出解旗请求")
     finally:
         _bc_owner.is_owner = _old_owner
     # v0.4.2 起：resume 只撤旗，回队数在 requeued；重复解返回 already_resumed
