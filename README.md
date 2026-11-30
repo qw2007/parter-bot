@@ -25,6 +25,20 @@ QQ / Telegram 进来，经大脑（DSH）回答，必要时落到面板去建任
 - **没有工人（worker）**。跑任务、跑阶段是面板的事；bot 只负责「进来说话」和「有事告诉他」。
 - **没有面板导航**。`/bot` 页面是独立的，左上角一个「← 面板」链接。
 
+## 运维入口：SSH 直连被墙时走 Cloudflare Access
+
+宿主 `203.0.113.10:2222` 会因为密集部署触发 fail2ban/云防护临时拒绝（现象是
+`kex_exchange_identification: Connection closed by remote host`，TCP 能连上但服务器不发 banner）。
+同一个隧道的 `ssh.example.invalid` 走 Cloudflare Access，出口只用 443，绕开安全组白名单：
+
+```bash
+ssh -o ProxyCommand="cloudflared access ssh --hostname %h" root@ssh.example.invalid
+scp -o ProxyCommand="cloudflared access ssh --hostname %h" 本地路径 root@ssh.example.invalid:/root/
+```
+
+首次要 `cloudflared access login https://ssh.example.invalid` 过一次浏览器授权，之后 token 缓存在
+`~/.cloudflared/`。注意隧道里 22 与宿主 2222 是同一个 sshd，所以两种走法看到的机器状态一致。
+
 ## 怎么起
 
 ```bash
