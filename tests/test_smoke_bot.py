@@ -4352,6 +4352,30 @@ check(isinstance(_rows, list) and len(_rows) >= 1,
 check(all(isinstance(r, dict) and r.get("method") and r.get("path") and len(str(r.get("why") or "")) >= 10
           for r in _rows), "unused.json 每条都要 method/path/why，且 why 写清为什么不用（≥10 字）")
 
+_snap = _R / "docs" / "v1-endpoints.json"
+check(_snap.is_file(), "docs/v1-endpoints.json 快照要在（离线对账靠它，CI 里没有面板）")
+try:
+    _srows = json.loads(_snap.read_text(encoding="utf-8")) if _snap.is_file() else []
+except Exception as _sexc:  # noqa: BLE001
+    _srows = []
+    check(False, f"契约快照不是合法 JSON：{_sexc}")
+if isinstance(_srows, list) and _srows:
+    check(len(_srows) >= 20, f"快照要收全清单（现在 {len(_srows)} 条）")
+    check(all(set(r) >= {"method", "path"} for r in _srows),
+          "快照每条至少要有 method/path——它是只读副本，形状要和面板一致")
+    check(all("/v1/" in str(r.get("path", "")) for r in _srows),
+          "快照里每一条都必须是 /v1 下的路径")
+_v1m_src0 = (_R / "scripts" / "check-v1-manifest.py").read_text(encoding="utf-8") \
+    if (_R / "scripts" / "check-v1-manifest.py").is_file() else ""
+check('docs" / "v1-endpoints.json' in _v1m_src0 or "docs/v1-endpoints.json" in _v1m_src0,
+      "--manifest 的默认值要指向本仓快照，否则 CI 里不传参数就退回连面板（拿不到清单）")
+_ci = (_R / ".github" / "workflows" / "ci.yml")
+_ci_src = _ci.read_text(encoding="utf-8") if _ci.is_file() else ""
+check("check-v1-manifest.py" in _ci_src and "--unused unused.json" in _ci_src,
+      "CI 要跑离线对账（含 --unused 第二方向）")
+check(_ci_src.find("check-v1-manifest.py") < _ci_src.find("构建 bot 镜像")
+      if "构建 bot 镜像" in _ci_src else False,
+      "离线对账要排在构建镜像之前——契约漂移不该先花一次构建")
 _v1m_src = (_R / "scripts" / "check-v1-manifest.py").read_text(encoding="utf-8")
 check("(?:api_client\\.)?" in _v1m_src,
       "扫描要连裸 get(/post( 一起认——包装函数在 api_client.py 里就是裸调用，只认前缀会漏 10 条")

@@ -34,6 +34,12 @@ jobs:
       - name: 校验 compose（形状问题不该等到构建才暴露）
         run: docker compose -f docker-compose.bot.yml config -q
 
+      - name: /v1 契约对账（离线：本仓快照 vs 面板清单）
+        run: |
+          set -euo pipefail
+          python3 scripts/check-v1-manifest.py \
+            --manifest docs/v1-endpoints.json --unused unused.json
+
       - name: 构建 bot 镜像
         run: docker compose -f docker-compose.bot.yml build bot
 

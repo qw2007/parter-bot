@@ -4,8 +4,10 @@
 #   bash scripts/host-ci.sh                 # 全跑，日志落 /var/log/wat-ci.log
 #   LOG=./ci.log bash scripts/host-ci.sh    # 换个日志位置（本地调试用）
 #
-# 为什么在宿主跑而不是 GHA：私有仓的 GHA 分钟数已耗尽，而且**对账必须连面板**
+# 为什么在宿主跑而不是 GHA：私有仓的 GHA 分钟数已耗尽，而且**在线对账必须连面板**
 # （`/v1/docs/v1-endpoints.json` 在 `app:8010` 上）——runner 连不到这个网络。
+# 离线对账（本仓 `docs/v1-endpoints.json` 快照）不依赖网络，放在构建之前：契约漂移
+# 不该先花一次镜像构建。
 #
 # 输出契约（与面板侧统一，两边互相核对的就靠这三行）：
 #   RESULT: PASS|FAIL
@@ -41,6 +43,15 @@ run() {
     log "ok"
   else
     log "FAIL: compose config"
+    fail=1
+  fi
+
+  log "-- /v1 契约对账（离线：本仓快照）"
+  if python3 scripts/check-v1-manifest.py \
+       --manifest docs/v1-endpoints.json --unused unused.json 2>&1 | tail -3; then
+    log "ok"
+  else
+    log "FAIL: 离线对账（契约漂移，改代码或同步快照）"
     fail=1
   fi
 

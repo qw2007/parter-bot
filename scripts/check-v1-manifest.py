@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """对账：bot 实际调用的 `/v1` 端点 ⊆ 面板公布的清单。
 
-面板那边有一份机器可读清单（`docs/v1-endpoints.json`，25 条），线上可以
+面板那边有一份机器可读清单（`docs/v1-endpoints.json`，26 条），线上可以
 `GET /v1/docs/v1-endpoints.json` 按名字取到（带 ETag，304 即没变）。它的语义边界见
 面板仓 `docs/v1-manifest-for-bot.md`——那份文件也经 `/v1/docs` 同步到了本仓容器的
 `/srv/docs-cache`，可以当参考。
@@ -92,7 +92,12 @@ def _matches(used: str, declared: str) -> bool:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--manifest", help="本地清单文件（离线核对用）")
+    snapshot = ROOT / "docs" / "v1-endpoints.json"
+    ap.add_argument(
+        "--manifest",
+        default=str(snapshot) if snapshot.exists() else None,
+        help="本地清单文件（默认读本仓 docs/v1-endpoints.json 快照；没有就得联网）",
+    )
     ap.add_argument("--base", default=os.environ.get("PANEL_BASE", "http://app:8010"))
     ap.add_argument("--unused", help="故意不调的条目说明（JSON 数组），给了就双向卡口")
     ap.add_argument("--root", default=str(ROOT), help="被扫的仓库根（默认本文件上一级）")
