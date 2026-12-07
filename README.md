@@ -335,15 +335,20 @@ python3 scripts/check-v1-manifest.py --manifest /path/to/v1-endpoints.json   # �
    不需要面板 app：冒烟里对 `/v1` 的调用全是打桩的，NapCat 与 brain 也是桩。
 5. ~~`COPY . .` 未瘦身~~ 已收：`Dockerfile.bot` 逐项 `COPY`（`app` / `brain` / `packages` /
    `config` / `web` / `scripts` / `tests` + compose + Dockerfile），`docs/` 与 `README.md`
-   由 `.dockerignore` 挡在上下文外。镜像总大小仍是 **1.2 GB**——那是 `funasr`/`torch` 这些
+   由 `.dockerignore` 挡在上下文外（例外：`docs/v1-endpoints.json` 与 `.github/workflows/ci.yml`
+   ——冒烟要在镜像里断言它们，不带就只能跳过）。镜像总大小仍是 **1.2 GB**——那是 `funasr`/`torch` 这些
    依赖的体积，瘦身省下的是「不该进层的东西」，不是 GB。清单漂移由冒烟兜住：
    少 COPY 一项，读它的断言当场 `FileNotFoundError`。
-6. `/v1` 清单对账**只在冒烟里跑**（`scripts/check-v1-manifest.py` + 四条断言），
-   没进 CI：CI 的 runner 连不上面板，脚本在拿不到清单时退出码是 2（刻意不判绿）。
-   要让它成为发布闸，得在宿主上跑一次并把退出码记进发布记录。
-7. `guard.yml`（两仓同款的 PII 守卫）还没接：面板侧已定「不用 GHA，改宿主 cron + `/health`
-   的 guard 组件」，本仓对应的是 `scripts/pii-scan.sh --strict` + `scripts/history-scan.sh`
-   两条宿主脚本，尚未挂 cron。
+6. ~~`/v1` 清单对账没进 CI~~ 已进（2026-12-07）：本仓有 `docs/v1-endpoints.json` 快照，
+   CI 在**构建镜像之前**跑离线对账（`--unused unused.json` 打开第二方向），宿主
+   `scripts/host-ci.sh` 同样先对账再构建。在线对账（连面板）仍保留在 host-ci 的后半段。
+7. ~~`guard` 没挂 cron~~ 已挂（宿主 `/etc/cron.d/wat-guard-bot` 每天 04:20，
+   `host-ci.sh` 04:30）。三条扫描：文件内容、历史内容、**提交信息**（`scripts/message-scan.sh`
+   ——`history-scan.sh` 用的 `git log -S` 只搜 diff，message 是它看不见的一半）。
+   GHA 里仍不跑 guard（额度耗尽 + 需要本机 `.pii-hard.local`）。
+8. **intake 回写先不做**（2026-12-07 定）：谈完建任务时再写一条 `POST /v1/events`
+   （`kind="bot.intake"`，payload 存草稿与理由）目前只是把 `task.created` + `decisions`
+   换个表再说一遍。等面板的 B1（任务 schema）定了结构再一起做，免得先造一个要改的形状。
 
 ## 依赖：意图与实录
 
