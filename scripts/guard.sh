@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# 隐私守卫：把两条扫描跑一遍，把结果写成 `/health` 能读的一行。
+# 隐私守卫：把三条扫描跑一遍（文件内容 / 历史内容 / 提交信息），把结果写成 `/health` 能读的一行。
 #
 #   bash scripts/guard.sh            # 跑一次，写 guard/state.json，退出码 = 是否干净
 #
-# 为什么要有这个包装：`pii-scan.sh`、`history-scan.sh` 只在自己被跑过的时候才发现问题，
+# 为什么要有这个包装：`pii-scan.sh`、`history-scan.sh`、`message-scan.sh` 只在自己被跑过的时候
+# 才发现问题，
 # 而「没人跑」与「跑了没问题」在页面上长得一模一样。这里把**最后一次跑的时间**也写下，
 # 由 `app/bot/health.py:guard()` 读出来——超过 26 小时没跑就报红。
 #
@@ -48,6 +49,7 @@ first_loc() {  # $1 = 扫描日志；stdout = "path:line" 或空
 
 PII=0
 HIS=0
+MSG=0
 DETAIL=""
 
 if ! sh scripts/pii-scan.sh --strict > /tmp/guard-pii.$$ 2>&1; then
@@ -56,6 +58,14 @@ if ! sh scripts/pii-scan.sh --strict > /tmp/guard-pii.$$ 2>&1; then
   # 扫描失败但一条都解析不出来（例如缺硬名单）也是红：否则 count=0 会被当成干净。
   [ "${PII:-0}" -gt 0 ] || PII=1
   DETAIL="pii-scan${loc:+（$loc）}"
+fi
+if ! sh scripts/message-scan.sh > /tmp/guard-msg.$$ 2>&1; then
+  M=$(grep -cE '^× ' /tmp/guard-msg.$$ || true)
+  [ "${M:-0}" -gt 0 ] || M=1
+  MSG=$(( MSG + M ))
+  # 命中的是提交信息，报短哈希就够（原文不回显，理由同上）。
+  sha=$(awk '/^    [0-9a-f]+/{print $1; exit}' /tmp/guard-msg.$$)
+  [ -z "$DETAIL" ] && DETAIL="message-scan${sha:+（提交 $sha）}"
 fi
 if ! sh scripts/history-scan.sh --head > /tmp/guard-his.$$ 2>&1; then
   H=$(grep -cE '^× ' /tmp/guard-his.$$ || true)
@@ -66,7 +76,7 @@ if ! sh scripts/history-scan.sh --head > /tmp/guard-his.$$ 2>&1; then
 fi
 
 PII=${PII:-0}
-HITS=$(( PII + HIS ))
+HITS=$(( PII + HIS + MSG ))
 TOOK=$(( $(date +%s) - START ))
 # 日志留着（原文在这），但别涨得没边：只留最近 2000 行。
 if [ -f /var/log/wat-guard.log ]; then
@@ -74,8 +84,8 @@ if [ -f /var/log/wat-guard.log ]; then
     && cat /tmp/wat-guard.tail.$$ > /var/log/wat-guard.log 2>/dev/null
   rm -f /tmp/wat-guard.tail.$$
 fi
-cat /tmp/guard-pii.$$ /tmp/guard-his.$$ 2>/dev/null
-rm -f /tmp/guard-pii.$$ /tmp/guard-his.$$
+cat /tmp/guard-pii.$$ /tmp/guard-his.$$ /tmp/guard-msg.$$ 2>/dev/null
+rm -f /tmp/guard-pii.$$ /tmp/guard-his.$$ /tmp/guard-msg.$$
 
 mkdir -p "$(dirname "$OUT")"
 # JSON 用 python 拼：`hits`/`at` 必须是数字，手拼容易多一个引号就变成字符串，

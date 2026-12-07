@@ -4385,6 +4385,17 @@ check('"at"' in _gds and '"hits"' in _gds and '"took_seconds"' in _gds and '"ok"
       "guard.sh 要写面板对齐的四个字段")
 # first 只许存「文件:行号」——存原文等于把真值写进仓库目录的 state.json，
 # 而且 pii-scan 会把那段原文当命中，形成「守卫的红来自守卫自己的日志」的死循环。
+_ms = (_R / "scripts" / "message-scan.sh")
+_mss = _ms.read_text(encoding="utf-8") if _ms.is_file() else ""
+check(_ms.is_file(), "scripts/message-scan.sh 要在——提交信息是 history-scan 的盲区")
+check("--fixed-strings" in _mss and "git log" in _mss,
+      "message-scan 要按字面查提交信息（-S 只搜 diff，搜不到 message）")
+check("exit 2" in _mss and ".pii-hard.local" in _mss,
+      "读不到硬名单要 exit 2——那不是干净")
+check("message-scan.sh" in _gds and "PII + HIS + MSG" in _gds,
+      "guard.sh 要把提交信息扫描算进 hits；三条扫描少一条就等于没守")
+check("--message-callback" in _mss,
+      "命中时的提示要指向 --message-callback——只跑 --replace-text 洗不掉 message")
 check('state["first"] = detail' in _gds and '文件:行号' in _gds,
       "first 只能是位置，不能是原文（面板 2026-11-27 指出的泄密面）")
 check("cut -c1-120" not in _gds,
