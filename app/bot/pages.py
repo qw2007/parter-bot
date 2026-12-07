@@ -19,7 +19,7 @@ from . import bot_panel, health
 
 #: bot 容器不持库凭据：`config.get_settings()` 一进 `_required("DATABASE_URL")` 就抛。
 #: 页面只要一个版本号，直接读环境变量即可。
-VERSION = (os.environ.get("APP_VERSION") or "0.1.0-d1")
+VERSION = (os.environ.get("APP_VERSION") or "0.2.0")
 
 WEB_DIR = Path(__file__).resolve().parents[2] / "web"
 

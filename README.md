@@ -4,6 +4,7 @@
 QQ / Telegram 进来，经大脑（DSH）回答，必要时落到面板去建任务、查状态。
 
 > 这个仓库从主仓 `work-as-team` 抽出来（2026-11-20），**不带历史**（orphan 首提交）。
+> **配套面板版本：v0.5.0**（`/v1` 契约 26 条；配对规则见面板仓 `docs/baseline.md`）。
 
 ## 她是什么，和面板是什么关系
 
@@ -26,7 +27,7 @@ QQ / Telegram 进来，经大脑（DSH）回答，必要时落到面板去建任
 
 | 方向 | 口子 | 鉴权 | 说明 |
 | --- | --- | --- | --- |
-| bot → 面板 | `/v1/*`（25 个端点，清单见面板仓 `docs/v1-endpoints.json`） | `Authorization: Bearer <SERVICE_TOKEN>` | 建任务、读任务、审批名单、白名单、群设置、事件、模板、文档 |
+| bot → 面板 | `/v1/*`（26 个端点，清单见面板仓 `docs/v1-endpoints.json`） | `Authorization: Bearer <SERVICE_TOKEN>` | 建任务、读任务、审批名单、白名单、群设置、事件、模板、文档 |
 | 面板 → bot | `POST /api/bot/task-push`（任务进展）、`POST /api/bot/say`（告警） | `X-Bot-Token` | 收件人**由 bot 定**（白名单第一个），面板不能指定发给谁 |
 | NapCat → bot | `POST /api/bot/onebot` | `X-Signature: sha1=hmac(body, NAPCAT_REPORT_TOKEN)` | 这条路**不进**面板的反代，NapCat 直打 `bot:8010` |
 
