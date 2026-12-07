@@ -165,7 +165,7 @@ try:
     check("已解 21 面旗" in text, "/resume 回复里带上解掉的旗子号")
     # 别人的旗：只有主人能解——这是「谁能解旗」那问问出来的真边界
     _kills_rows["rows"] = [{"id": 22, "scope": "task", "target": "70",
-                            "active": True, "actor": "qq:1000100099"}]
+                            "active": True, "actor": "qq:1000100012"}]
     from app.bot import bot_chat as _bc_owner
 
     _old_owner = _bc_owner.is_owner
