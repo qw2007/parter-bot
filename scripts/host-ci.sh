@@ -74,7 +74,10 @@ run() {
     checks=${checks:-0}
     log "ok（${checks} checks）"
   else
-    log "FAIL: smoke"
+    # 失败时也把条数报出来：checks=0 看起来像「没跑」，其实是「跑了但红了」。
+    checks=$(printf '%s' "$smoke" | grep -oE '[0-9]+ checks' | head -1 | grep -oE '[0-9]+')
+    checks=${checks:-0}
+    log "FAIL: smoke（${checks} checks 里有红的）"
     fail=1
   fi
 

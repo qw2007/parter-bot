@@ -39,6 +39,10 @@ COPY .gitignore ./
 # `FileNotFoundError: /srv/.observe-window`。点号开头的入库文件都要单独列。
 COPY .observe-window ./
 # 对账第二方向的说明文件，冒烟会读它（缺了冒烟当场红，所以别漏）
+# 契约快照与 CI 定义：冒烟要在镜像里断言「快照在、形状对」与「对账排在 build 之前」。
+# 两者都很小、没有秘密；不带的话那几条断言在容器里只能跳过——跳过与通过长得一样。
+COPY docs/v1-endpoints.json ./docs/v1-endpoints.json
+COPY .github/workflows/ci.yml ./.github/workflows/ci.yml
 COPY unused.json ./
 
 USER app

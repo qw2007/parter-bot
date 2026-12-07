@@ -10,6 +10,8 @@
 # 版本库与桌面元数据
 .git
 .github
+# 例外：冒烟要断言「离线对账排在构建之前」，所以只放这一份工作流进镜像。
+!.github/workflows/ci.yml
 .gitattributes
 # .gitignore 例外：冒烟里有一条「guard/ 必须被忽略」的断言要读它。
 # （和 .env.bot.example 同理：排除规则整类排除时，被断言的样本文件会一起消失。）
@@ -19,6 +21,8 @@
 # 文档不进镜像：拆仓后 docs/ 是历史与计划（handoff、耦合表、检查单），
 # 运行与自检都不读；它也不该跟着镜像被推到 registry。
 docs
+# 例外：`/v1` 契约快照是运行期事实（对账要用），不是历史文档。
+!docs/v1-endpoints.json
 README.md
 
 # 密钥与本机状态（一旦进了层，删掉文件也还在历史里）
