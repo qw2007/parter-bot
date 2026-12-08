@@ -1,6 +1,6 @@
 # 我自己这套 bot（浓缩版）
 
-来源：`/docs/handoff.md` 第十二节、`/docs/bot-backlog.md`、`/docs/target-bot-brain.md`，加上我自己量过的数。
+来源：`/docs/archive/handoff-2026-12-01.md` 第十二节、`/docs/bot-backlog.md`、`/docs/target-bot-brain.md`，加上我自己量过的数。
 最后整理：2026-10-30。
 
 ## 一条消息怎么走
