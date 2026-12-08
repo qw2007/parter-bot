@@ -329,7 +329,8 @@ python3 scripts/check-v1-manifest.py --manifest /path/to/v1-endpoints.json   # �
    旧版 `load_template()` 打 `GET /v1/templates/{name}`（面板**没有**这条路由，404 后被吞）。
 2. ~~`/v1/docs` 还不存在~~ 已上线（2026-11-26）。`app/bot/docs_cache.py` 每 6 小时按
    `files[].sha256` 比一次、变了才取正文，落到 `docs-cache/`（不进 git），
-   再只读挂给 `brain` 当 `/docs`。**本仓的 `docs/` 只剩自己的两三份说明**，不再冒充面板文档。
+   再只读挂给 `brain` 当 `/docs`。**本仓的 `docs/` 只剩 `v1-endpoints.json` 契约快照**，
+   计划与交接文档在私有仓 `qw2007/work-as-team-plan-design`，不再冒充面板文档。
 3. `app/bus.py` 的进程内订阅只在 bot 进程内有效；跨进程推送走面板的 `task-push` 桥。
    等面板把事件总线也拆过来，这块可以合并。4. ~~CI 还没建~~ 已建：`.github/workflows/ci.yml` 先按同名造出 external 网络与五个卷，
    再 `config -q` → `build` → 起 `redis-bot` → **在镜像里**跑 `tests/test_smoke_bot.py`。
